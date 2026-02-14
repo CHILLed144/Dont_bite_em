@@ -40,6 +40,34 @@ function formatCssPx(value: number): string {
   return `${value}px`;
 }
 
+function syncCanvasSize(
+  canvasEl: HTMLCanvasElement,
+  cssW: number,
+  cssH: number,
+  canvasW: number,
+  canvasH: number,
+): void {
+  const cssWidth = formatCssPx(cssW);
+  const cssHeight = formatCssPx(cssH);
+
+  if (canvasEl.style.width !== cssWidth) {
+    canvasEl.style.width = cssWidth;
+  }
+
+  if (canvasEl.style.height !== cssHeight) {
+    canvasEl.style.height = cssHeight;
+  }
+
+  // Avoid unnecessary backing-store resets because assigning width/height clears bitmap.
+  if (canvasEl.width !== canvasW) {
+    canvasEl.width = canvasW;
+  }
+
+  if (canvasEl.height !== canvasH) {
+    canvasEl.height = canvasH;
+  }
+}
+
 function getVideoCssSize(videoEl: HTMLVideoElement): { cssW: number; cssH: number } {
   const rect = videoEl.getBoundingClientRect();
   return {
@@ -82,7 +110,7 @@ export class ViewportManager {
 
   private readonly listeners = new Set<(metrics: ViewportMetrics | null) => void>();
 
-  private readonly handleLoadedMetadata = (): void => {
+  private readonly handleVideoReadinessEvent = (): void => {
     this.refreshMetrics();
   };
 
@@ -102,7 +130,9 @@ export class ViewportManager {
     }
 
     this.started = true;
-    this.videoEl.addEventListener('loadedmetadata', this.handleLoadedMetadata);
+    for (const eventName of VIDEO_READINESS_EVENTS) {
+      this.videoEl.addEventListener(eventName, this.handleVideoReadinessEvent);
+    }
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
@@ -124,7 +154,9 @@ export class ViewportManager {
     }
 
     this.started = false;
-    this.videoEl.removeEventListener('loadedmetadata', this.handleLoadedMetadata);
+    for (const eventName of VIDEO_READINESS_EVENTS) {
+      this.videoEl.removeEventListener(eventName, this.handleVideoReadinessEvent);
+    }
 
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
@@ -146,6 +178,10 @@ export class ViewportManager {
     this.refreshMetrics();
   }
 
+  refresh(): void {
+    this.refreshMetrics();
+  }
+
   getMetrics(): ViewportMetrics | null {
     return this.metrics;
   }
@@ -162,10 +198,7 @@ export class ViewportManager {
     const dpr = window.devicePixelRatio;
     const { canvasW, canvasH, dpr: safeDpr } = computeCanvasBackingStoreSize(cssW, cssH, dpr);
 
-    this.canvasEl.style.width = formatCssPx(cssW);
-    this.canvasEl.style.height = formatCssPx(cssH);
-    this.canvasEl.width = canvasW;
-    this.canvasEl.height = canvasH;
+    syncCanvasSize(this.canvasEl, cssW, cssH, canvasW, canvasH);
 
     const nextMetrics =
       this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0
@@ -191,3 +224,11 @@ export class ViewportManager {
     }
   }
 }
+
+const VIDEO_READINESS_EVENTS = [
+  'loadedmetadata',
+  'loadeddata',
+  'canplay',
+  'playing',
+  'resize',
+] as const;

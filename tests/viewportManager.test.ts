@@ -5,6 +5,13 @@ import {
 } from '../src/ui/ViewportManager';
 
 type RectLike = { width: number; height: number };
+const VIDEO_READINESS_EVENTS = [
+  'loadedmetadata',
+  'loadeddata',
+  'canplay',
+  'playing',
+  'resize',
+] as const;
 
 type MockVideo = HTMLVideoElement & {
   videoWidth: number;
@@ -36,6 +43,39 @@ function createMockCanvas(): MockCanvas {
     height: 0,
     style: { width: '', height: '' },
   } as unknown as MockCanvas;
+}
+
+function createTrackedCanvas(): {
+  canvas: MockCanvas;
+  widthSet: ReturnType<typeof vi.fn>;
+  heightSet: ReturnType<typeof vi.fn>;
+} {
+  const canvas = createMockCanvas();
+  const widthSet = vi.fn();
+  const heightSet = vi.fn();
+
+  let width = 0;
+  let height = 0;
+
+  Object.defineProperty(canvas, 'width', {
+    configurable: true,
+    get: () => width,
+    set: (value: number) => {
+      widthSet(value);
+      width = value;
+    },
+  });
+
+  Object.defineProperty(canvas, 'height', {
+    configurable: true,
+    get: () => height,
+    set: (value: number) => {
+      heightSet(value);
+      height = value;
+    },
+  });
+
+  return { canvas, widthSet, heightSet };
 }
 
 describe('computeCanvasBackingStoreSize', () => {
@@ -112,9 +152,9 @@ describe('ViewportManager', () => {
 
     video.videoWidth = 640;
     video.videoHeight = 480;
-    const loadedMetadata = listeners.get('loadedmetadata');
-    expect(loadedMetadata).toBeDefined();
-    loadedMetadata?.(new Event('loadedmetadata'));
+    const playing = listeners.get('playing');
+    expect(playing).toBeDefined();
+    playing?.(new Event('playing'));
 
     const metrics = manager.getMetrics();
     expect(metrics).not.toBeNull();
@@ -164,7 +204,10 @@ describe('ViewportManager', () => {
     manager.start();
     manager.start();
 
-    expect(video.addEventListener).toHaveBeenCalledTimes(1);
+    expect(video.addEventListener).toHaveBeenCalledTimes(VIDEO_READINESS_EVENTS.length);
+    for (const eventName of VIDEO_READINESS_EVENTS) {
+      expect(video.addEventListener).toHaveBeenCalledWith(eventName, expect.any(Function));
+    }
     expect(roCtor).toHaveBeenCalledTimes(1);
     expect(observe).toHaveBeenCalledTimes(1);
     expect((window.addEventListener as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
@@ -172,7 +215,10 @@ describe('ViewportManager', () => {
     manager.stop();
     manager.stop();
 
-    expect(video.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(video.removeEventListener).toHaveBeenCalledTimes(VIDEO_READINESS_EVENTS.length);
+    for (const eventName of VIDEO_READINESS_EVENTS) {
+      expect(video.removeEventListener).toHaveBeenCalledWith(eventName, expect.any(Function));
+    }
     expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -220,5 +266,75 @@ describe('ViewportManager', () => {
     manager.stop();
     expect(removeWindowListener).toHaveBeenCalledTimes(1);
     expect(removeWindowListener).toHaveBeenCalledWith('resize', expect.any(Function));
+  });
+
+  it('refresh() updates metrics even without dispatched readiness events', () => {
+    const video = createMockVideo({ width: 400, height: 225 }, 0, 0);
+    const canvas = createMockCanvas();
+
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        devicePixelRatio: 2,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const manager = new ViewportManager({ videoEl: video, canvasEl: canvas });
+    manager.start();
+    expect(manager.getMetrics()).toBeNull();
+
+    video.videoWidth = 1280;
+    video.videoHeight = 720;
+    manager.refresh();
+
+    const metrics = manager.getMetrics();
+    expect(metrics).not.toBeNull();
+    expect(metrics?.videoW).toBe(1280);
+    expect(metrics?.videoH).toBe(720);
+    expect(metrics?.canvasCssW).toBe(400);
+    expect(metrics?.canvasCssH).toBe(225);
+    expect(metrics?.canvasW).toBe(800);
+    expect(metrics?.canvasH).toBe(450);
+  });
+
+  it('does not reassign canvas backing store when size is unchanged', () => {
+    const video = createMockVideo({ width: 400, height: 225 }, 1280, 720);
+    const { canvas, widthSet, heightSet } = createTrackedCanvas();
+
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        devicePixelRatio: 2,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const manager = new ViewportManager({ videoEl: video, canvasEl: canvas });
+    manager.start();
+    expect(widthSet).toHaveBeenCalledTimes(1);
+    expect(heightSet).toHaveBeenCalledTimes(1);
+
+    manager.refresh();
+    manager.refresh();
+
+    expect(widthSet).toHaveBeenCalledTimes(1);
+    expect(heightSet).toHaveBeenCalledTimes(1);
   });
 });

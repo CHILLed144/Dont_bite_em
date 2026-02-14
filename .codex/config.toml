@@ -1,0 +1,8 @@
+# Safe defaults for local Codex runs
+model = "gpt-5.3-codex"
+approval_policy = "untrusted"
+sandbox_mode = "workspace-write"
+web_search = "cached"
+
+[sandbox_workspace_write]
+network_access = false

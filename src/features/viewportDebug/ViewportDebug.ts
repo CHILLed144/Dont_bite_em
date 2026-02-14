@@ -188,17 +188,6 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     errorLine.textContent = 'Error: none';
     try {
       await camera.start({ facingMode: 'user', audio: false });
-      viewportManager.refresh();
-      requestAnimationFrame(() => {
-        viewportManager.refresh();
-        renderFromMetrics(viewportManager.getMetrics());
-      });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          viewportManager.refresh();
-          renderFromMetrics(viewportManager.getMetrics());
-        });
-      });
     } catch {
       // surfaced via onError callback
     }

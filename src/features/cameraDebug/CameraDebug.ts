@@ -38,8 +38,15 @@ export function mountCameraDebug(root: HTMLElement): () => void {
 
   camera.attachVideoElement(video);
 
+  const syncControlsForState = (): void => {
+    const state = camera.getState();
+    startButton.hidden = state === 'streaming';
+    startButton.disabled = state === 'requesting';
+  };
+
   const unsubscribeState = camera.onStateChange((state) => {
     stateValue.textContent = state;
+    syncControlsForState();
   });
 
   const unsubscribeError = camera.onError((error: CameraServiceError) => {
@@ -62,6 +69,7 @@ export function mountCameraDebug(root: HTMLElement): () => void {
 
   startButton.addEventListener('click', handleStartClick);
   stopButton.addEventListener('click', handleStopClick);
+  syncControlsForState();
 
   const handlePageHide = (): void => {
     camera.stop();

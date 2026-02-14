@@ -37,6 +37,8 @@ export class CameraService {
   private state: CameraState = 'idle';
   private stream: MediaStream | null = null;
   private videoElement: HTMLVideoElement | null = null;
+  private activeVideoTrack: MediaStreamTrack | null = null;
+  private activeVideoTrackEndedListener: (() => void) | null = null;
   private readonly stateListeners = new Set<StateListener>();
   private readonly errorListeners = new Set<ErrorListener>();
 
@@ -83,6 +85,7 @@ export class CameraService {
       );
 
       this.stream = stream;
+      this.attachTrackEndedListener(stream);
       this.setState('streaming');
       this.attachCurrentStreamToVideo();
       return stream;
@@ -143,6 +146,8 @@ export class CameraService {
       return;
     }
 
+    this.detachTrackEndedListener();
+
     for (const track of current.getTracks()) {
       track.stop();
     }
@@ -168,6 +173,46 @@ export class CameraService {
     if (this.videoElement) {
       this.videoElement.srcObject = null;
     }
+  }
+
+  private attachTrackEndedListener(stream: MediaStream): void {
+    this.detachTrackEndedListener();
+
+    const videoTrack = stream.getVideoTracks()[0];
+    if (!videoTrack) {
+      return;
+    }
+
+    const endedListener = () => {
+      if (this.stream !== stream) {
+        return;
+      }
+
+      this.applyError({
+        code: 'UNKNOWN',
+        message: 'Camera stream ended unexpectedly.',
+        raw: { name: 'TrackEndedError' },
+      });
+    };
+
+    videoTrack.addEventListener('ended', endedListener);
+    this.activeVideoTrack = videoTrack;
+    this.activeVideoTrackEndedListener = endedListener;
+  }
+
+  private detachTrackEndedListener(): void {
+    if (!this.activeVideoTrack || !this.activeVideoTrackEndedListener) {
+      this.activeVideoTrack = null;
+      this.activeVideoTrackEndedListener = null;
+      return;
+    }
+
+    this.activeVideoTrack.removeEventListener(
+      'ended',
+      this.activeVideoTrackEndedListener,
+    );
+    this.activeVideoTrack = null;
+    this.activeVideoTrackEndedListener = null;
   }
 
   private setState(state: CameraState): void {

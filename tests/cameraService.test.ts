@@ -9,9 +9,12 @@ type MockTrack = MediaStreamTrack & {
   stop: ReturnType<typeof vi.fn>;
   getSettings: ReturnType<typeof vi.fn>;
   getCapabilities?: ReturnType<typeof vi.fn>;
+  triggerEnded: () => void;
 };
 
 function createMockTrack(id: string): MockTrack {
+  let endedListener: (() => void) | null = null;
+
   return {
     id,
     kind: 'video',
@@ -28,10 +31,19 @@ function createMockTrack(id: string): MockTrack {
     getCapabilities: vi.fn(() => ({ width: { max: 1920 } })),
     getConstraints: vi.fn(() => ({})),
     getSettings: vi.fn(() => ({ width: 1280, height: 720 })),
-    removeEventListener: vi.fn(),
-    addEventListener: vi.fn(),
+    removeEventListener: vi.fn((event: string, callback: EventListener) => {
+      if (event === 'ended' && endedListener === callback) {
+        endedListener = null;
+      }
+    }),
+    addEventListener: vi.fn((event: string, callback: EventListener) => {
+      if (event === 'ended') {
+        endedListener = callback as () => void;
+      }
+    }),
     dispatchEvent: vi.fn(() => true),
     stop: vi.fn(),
+    triggerEnded: () => endedListener?.(),
   } as unknown as MockTrack;
 }
 
@@ -228,5 +240,33 @@ describe('CameraService', () => {
     expect(devices).toHaveLength(2);
     expect(devices[0].deviceId).toBe('v1');
     expect(devices[1].deviceId).toBe('v2');
+  });
+
+  it('transitions to error if active video track ends unexpectedly', async () => {
+    const service = new CameraService();
+    const stream = createMockStream(['ended']);
+    getUserMedia.mockResolvedValueOnce(stream);
+
+    const video = {
+      srcObject: null as MediaStream | null,
+      play: vi.fn().mockResolvedValue(undefined),
+    } as unknown as HTMLVideoElement;
+
+    const errors: CameraServiceError[] = [];
+    service.onError((error) => errors.push(error));
+    service.attachVideoElement(video);
+
+    await service.start();
+    const track = stream.getVideoTracks()[0] as MockTrack;
+
+    track.triggerEnded();
+
+    expect(service.getState()).toBe('error');
+    expect(service.getStream()).toBeNull();
+    expect(video.srcObject).toBeNull();
+    expect(errors.at(-1)).toMatchObject({
+      code: 'UNKNOWN',
+      message: 'Camera stream ended unexpectedly.',
+    });
   });
 });

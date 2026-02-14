@@ -1,25 +1,28 @@
-# In-browser Face Detection App (Client-side only)
+# In-browser Face Detector (client-side only)
 
-## Hard constraints
-- All inference runs in the browser. No server-side frame/face processing.
-- Privacy: after initial app + model assets load, do not send frames or face data to any server.
-- Must: request camera permission, show live video, overlay detection results.
-- Extra feature required (snapshot, stats, toggle, or nail-bite heuristic).
+## Non-negotiables
+- All inference runs in-browser. No server-side processing of frames.
+- Privacy: after initial app/model asset load, do not transmit video frames / face data.
+- Do not add dependencies without asking.
 
-## Architecture rules
-- Single responsibility modules.
-- Detectors output data only; renderers draw only.
-- Always declare coordinate space (normalized vs video px vs canvas px).
-- Use a scheduler (don’t infer every animation frame by default).
+## Architecture (high level)
+- CameraService: getUserMedia lifecycle + state + errors + device listing. No rendering.
+- ViewportTransform: pure coordinate mapping (video px <-> canvas px), handles mirror + letterbox.
+- OverlayRenderer: draws boxes/keypoints/stats from pure data. Models never draw.
+- Scheduler: inference cadence + hysteresis gating.
+- ML wrappers (TFJS): FaceDetector, FaceLandmarks, HandPose -> canonical outputs in *video pixel coordinates*.
+- NailBiteDetector: pure logic (hand-to-mouth), outputs score/state; no rendering.
 
-## Agent workflow rules
-- Minimal diffs; do not refactor unrelated code.
-- Do not add dependencies or change tooling unless asked explicitly.
-- Deterministic logic gets unit tests.
-- ML wrappers: contract + fixture tests (coarse assertions, not exact pixels).
-- Always output: files changed + test commands + manual smoke checklist if browser APIs involved.
+## Coordinate convention
+- Canonical detections are in source video pixel coords (before any mirror/fit). Rendering uses ViewportTransform.
 
-## Definition of done for a task
-- Tests pass (at minimum unit tests).
-- No leaked camera tracks after stop.
-- Clear verification steps and known limitations.
+## Workflow / DoD
+- One task = one module or one bugfix. Prefer tests first for deterministic logic.
+- ML modules: contract tests + fixture tests with coarse assertions (not exact coords).
+- Definition of done: tests pass, minimal diff, note manual smoke steps if automation is unreliable.
+
+## Commands
+- install: npm i
+- dev: npm run dev
+- test: npm test
+

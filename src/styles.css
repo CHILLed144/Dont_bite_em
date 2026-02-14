@@ -1,10 +1,85 @@
 :root {
-  font-family: sans-serif;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
   min-height: 100vh;
-  display: grid;
-  place-items: center;
+  background: #0c1118;
+  color: #e8f0ff;
+}
+
+#app {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.4rem;
+}
+
+p {
+  margin: 8px 0;
+}
+
+.vp-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+button {
+  border: 1px solid #3f5a80;
+  background: #132033;
+  color: #e8f0ff;
+  border-radius: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.vp-toggle {
+  user-select: none;
+}
+
+.vp-stage {
+  position: relative;
+  width: min(92vw, 960px);
+  border: 1px solid #243447;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+}
+
+.vp-video,
+.vp-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.vp-video {
+  transform-origin: center;
+}
+
+.vp-canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vp-metrics {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #9fc0e7;
 }

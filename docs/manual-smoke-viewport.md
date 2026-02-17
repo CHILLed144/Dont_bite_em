@@ -21,9 +21,10 @@
   - Video flips horizontally.
   - Overlay diagnostics and fake overlay flip and remain aligned with the mirrored/unmirrored display.
 - Inference (fake) scheduling + gating:
-  - Enable `Inference (fake)`.
+  - Set `Mode` to `Fake`.
+  - Enable `Inference`.
   - Enable `Simulate face present`.
-  - `faceRuns` increases at about 12/s and `handRuns` increases at about 6/s.
+  - `faceRuns` increases at about 12/s.
   - `facePresent` becomes `true`.
 - Grace/hysteresis behavior:
   - Disable `Simulate face present`.
@@ -35,8 +36,15 @@
   - On mobile, rotate orientation.
   - Overlay remains aligned after layout settles.
 - Repeated toggle stability:
-  - Toggle `Inference (fake)` on/off several times.
+  - Toggle `Mode` between `TFJS Face` and `Fake` repeatedly while `Inference` is enabled.
+  - Confirm there is no duplicate-loop behavior, no stuck camera, and no console spam.
+  - Toggle `Inference` on/off several times.
   - Confirm overlays render correctly each time and there is no duplicate-loop behavior or console spam.
+- TFJS face mode:
+  - Start camera, set `Mode` to `TFJS Face`, and enable `Inference`.
+  - Face boxes appear and align with the visible face.
+  - Resize the viewport and toggle `MirrorX`; boxes remain aligned.
+  - `faceRuns` roughly follows scheduler face FPS and UI remains responsive.
 
 ## Cleanup
 - Click `Stop` and confirm stream stops.

@@ -10,16 +10,61 @@ import {
   type FaceDetector,
   type HandDetector,
   type InferenceControllerLatest,
+  type InferenceSchedulerLike,
   type VideoFrameSource,
 } from '../../runtime/InferenceController';
 import { InferenceScheduler } from '../../runtime/inferenceScheduler';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 import { createFakeOverlayController } from './fakeOverlayController';
+import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
 
 type FaceBox = { x: number; y: number; w: number; h: number };
 type FacePoint = { x: number; y: number; name?: string };
 type FaceOverlay = { bbox: FaceBox; score?: number; landmarks?: FacePoint[] };
 type HandOverlay = { keypoints: Array<{ x: number; y: number; name?: string }> };
+type InferenceMode = 'fake' | 'tfjs-face';
+
+class NoopHandDetector implements HandDetector {
+  async detect(_frame: VideoFrameSource): Promise<{ hands?: HandOverlay[] }> {
+    return {};
+  }
+}
+
+class FaceOnlyScheduler implements InferenceSchedulerLike {
+  private readonly faceScheduler: InferenceScheduler;
+
+  constructor(args: { faceFps: number; faceGraceMs: number }) {
+    this.faceScheduler = new InferenceScheduler({
+      faceFps: args.faceFps,
+      handFps: 1,
+      faceGraceMs: args.faceGraceMs,
+    });
+  }
+
+  shouldRunFace(nowMs: number): boolean {
+    return this.faceScheduler.shouldRunFace(nowMs);
+  }
+
+  shouldRunHand(_nowMs: number): boolean {
+    return false;
+  }
+
+  markFaceRun(nowMs: number): void {
+    this.faceScheduler.markFaceRun(nowMs);
+  }
+
+  markHandRun(_nowMs: number): void {
+    // No-op: hands are intentionally disabled in face-only mode.
+  }
+
+  noteFaceObservation(nowMs: number, detected: boolean): void {
+    this.faceScheduler.noteFaceObservation(nowMs, detected);
+  }
+
+  isFacePresent(): boolean {
+    return this.faceScheduler.isFacePresent();
+  }
+}
 
 function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics): void {
   const ctx = canvasEl.getContext('2d');
@@ -230,7 +275,21 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   const inferenceInput = document.createElement('input');
   inferenceInput.type = 'checkbox';
   inferenceInput.checked = false;
-  inferenceLabel.append(inferenceInput, document.createTextNode(' Inference (fake)'));
+  inferenceLabel.append(inferenceInput, document.createTextNode(' Inference'));
+
+  const modeLabel = document.createElement('label');
+  modeLabel.className = 'vp-toggle';
+  modeLabel.append(document.createTextNode(' Mode: '));
+  const modeSelect = document.createElement('select');
+  const fakeOption = document.createElement('option');
+  fakeOption.value = 'fake';
+  fakeOption.textContent = 'Fake';
+  const tfjsFaceOption = document.createElement('option');
+  tfjsFaceOption.value = 'tfjs-face';
+  tfjsFaceOption.textContent = 'TFJS Face';
+  modeSelect.append(fakeOption, tfjsFaceOption);
+  modeSelect.value = 'fake';
+  modeLabel.append(modeSelect);
 
   const simulateFaceLabel = document.createElement('label');
   simulateFaceLabel.className = 'vp-toggle';
@@ -245,6 +304,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     mirrorLabel,
     fakeOverlayLabel,
     inferenceLabel,
+    modeLabel,
     simulateFaceLabel,
   );
 
@@ -277,7 +337,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
   const inferenceLine = document.createElement('p');
   inferenceLine.className = 'vp-metrics';
-  inferenceLine.textContent = 'Inference(fake): off';
+  inferenceLine.textContent = 'Inference: off';
 
   root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine, inferenceLine);
 
@@ -303,10 +363,13 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   let inferenceInFlight = false;
   let inferenceLoopGeneration = 0;
   let inferenceRenderer: OverlayRenderer | null = null;
-  let inferenceScheduler: InferenceScheduler | null = null;
+  let inferenceScheduler: { isFacePresent: () => boolean } | null = null;
   let inferenceController: ReturnType<typeof createInferenceController> | null = null;
   let fakeFaceDetector: FakeFaceDetector | null = null;
   let fakeHandDetector: FakeHandDetector | null = null;
+  let tfjsFaceDetector: TfjsFaceDetector | null = null;
+  let faceRuns = 0;
+  let lastFaceRanAtMs: number | null = null;
 
   const syncControlsForState = (): void => {
     const state = camera.getState();
@@ -314,22 +377,28 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     startButton.disabled = state === 'requesting';
   };
 
-  const updateInferenceReadout = (latest?: InferenceControllerLatest): void => {
-    const mode = inferenceInput.checked ? 'on' : 'off';
-    const faceRuns = fakeFaceDetector?.calls ?? 0;
-    const handRuns = fakeHandDetector?.calls ?? 0;
-    const facePresent = inferenceScheduler?.isFacePresent() ?? false;
-    const faceLatency = latest?.face?.latencyMs;
-    const handLatency = latest?.hand?.latencyMs;
+  const getCurrentMode = (): InferenceMode => modeSelect.value as InferenceMode;
 
-    inferenceLine.textContent =
-      `Inference(fake): ${mode} | faceRuns=${faceRuns} handRuns=${handRuns} ` +
-      `facePresent=${String(facePresent)} ` +
-      `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'} ` +
-      `lastHandLatencyMs=${typeof handLatency === 'number' ? handLatency.toFixed(1) : 'n/a'}`;
+  const updateModeControls = (): void => {
+    const isFake = getCurrentMode() === 'fake';
+    simulateFaceLabel.hidden = !isFake;
   };
 
-  const stopInferenceLoop = (): void => {
+  const updateInferenceReadout = (latest?: InferenceControllerLatest): void => {
+    const mode = getCurrentMode();
+    const enabled = inferenceInput.checked ? 'on' : 'off';
+    const facePresent = inferenceScheduler?.isFacePresent() ?? false;
+    const faceLatency = latest?.face?.latencyMs;
+
+    inferenceLine.textContent =
+      `Inference: ${enabled} | mode=${mode} ` +
+      `faceRuns=${faceRuns} ` +
+      `facePresent=${String(facePresent)} ` +
+      `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'}`;
+  };
+
+  const stopInferenceLoop = (opts?: { disposeTfjs?: boolean }): void => {
+    const disposeTfjs = opts?.disposeTfjs ?? true;
     inferenceLoopGeneration += 1;
     inferenceInFlight = false;
     if (inferenceRafId !== null) {
@@ -341,6 +410,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     inferenceController = null;
     fakeFaceDetector = null;
     fakeHandDetector = null;
+    if (disposeTfjs) {
+      tfjsFaceDetector?.dispose();
+      tfjsFaceDetector = null;
+    }
+    faceRuns = 0;
+    lastFaceRanAtMs = null;
     if (ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
@@ -370,7 +445,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     const faces: FaceOverlay[] = Array.isArray(latest.face?.data)
       ? (latest.face.data as FaceOverlay[])
       : [];
-    const hands: HandOverlay[] = Array.isArray(latest.hand?.data)
+    const isFakeMode = getCurrentMode() === 'fake';
+    const hands: HandOverlay[] = isFakeMode && Array.isArray(latest.hand?.data)
       ? (latest.hand.data as HandOverlay[])
       : [];
 
@@ -378,8 +454,28 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     inferenceRenderer.drawHands(hands);
     inferenceRenderer.drawStats({
       faceMs: latest.face?.latencyMs,
-      handMs: latest.hand?.latencyMs,
+      ...(isFakeMode ? { handMs: latest.hand?.latencyMs } : {}),
     });
+
+    ctx.save();
+    ctx.font = `${Math.max(12, Math.round(12 * metrics.dpr))}px monospace`;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    const lines = [
+      `mode: ${getCurrentMode()}`,
+      `faceRuns: ${faceRuns}`,
+      `lastFaceLatencyMs: ${typeof latest.face?.latencyMs === 'number' ? latest.face.latencyMs.toFixed(1) : 'n/a'}`,
+      `facePresent: ${String(inferenceScheduler?.isFacePresent() ?? false)}`,
+    ];
+    const lineH = 16 * metrics.dpr;
+    const textPadding = 8 * metrics.dpr;
+    const blockW = 290 * metrics.dpr;
+    const blockH = lines.length * lineH + textPadding * 2;
+    ctx.fillRect(8 * metrics.dpr, metrics.canvasH - blockH - 8 * metrics.dpr, blockW, blockH);
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, i) => {
+      ctx.fillText(line, 16 * metrics.dpr, metrics.canvasH - blockH + textPadding + lineH * (i + 1) - 8 * metrics.dpr);
+    });
+    ctx.restore();
   };
 
   const startInferenceLoop = async (): Promise<void> => {
@@ -400,22 +496,53 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       return;
     }
 
-    fakeFaceDetector = new FakeFaceDetector({
-      getSimulatedPresent: () => simulateFaceInput.checked,
-      getMetrics: () => viewportManager.getMetrics(),
-    });
-    fakeHandDetector = new FakeHandDetector({
-      getSimulatedPresent: () => simulateFaceInput.checked,
-      getMetrics: () => viewportManager.getMetrics(),
-    });
-    inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
+    const mode = getCurrentMode();
+    let faceDetector: FaceDetector;
+    let handDetector: HandDetector;
+
+    if (mode === 'tfjs-face') {
+      const tfjsDetector = new TfjsFaceDetector({ runtime: 'tfjs', maxFaces: 2, scoreThreshold: 0.5 });
+      try {
+        await tfjsDetector.load();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        errorLine.textContent =
+          `Error: TFJS face load failed (${message}). Falling back to Fake mode.`;
+        modeSelect.value = 'fake';
+        updateModeControls();
+        await startInferenceLoop();
+        return;
+      }
+
+      tfjsFaceDetector = tfjsDetector;
+      inferenceScheduler = new FaceOnlyScheduler({ faceFps: 12, faceGraceMs: 500 });
+      faceDetector = tfjsDetector;
+      handDetector = new NoopHandDetector();
+      fakeFaceDetector = null;
+      fakeHandDetector = null;
+    } else {
+      fakeFaceDetector = new FakeFaceDetector({
+        getSimulatedPresent: () => simulateFaceInput.checked,
+        getMetrics: () => viewportManager.getMetrics(),
+      });
+      fakeHandDetector = new FakeHandDetector({
+        getSimulatedPresent: () => simulateFaceInput.checked,
+        getMetrics: () => viewportManager.getMetrics(),
+      });
+      inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
+      faceDetector = fakeFaceDetector;
+      handDetector = fakeHandDetector;
+      tfjsFaceDetector = null;
+    }
     inferenceController = createInferenceController({
       scheduler: inferenceScheduler,
-      faceDetector: fakeFaceDetector,
-      handDetector: fakeHandDetector,
+      faceDetector,
+      handDetector,
     });
 
     fakeOverlayController.setEnabled(false);
+    faceRuns = 0;
+    lastFaceRanAtMs = null;
 
     const runFrame = (): void => {
       if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
@@ -449,6 +576,14 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           }
 
           const latest = activeController.getLatest();
+          if (typeof latest.face?.ranAtMs === 'number' && latest.face.ranAtMs !== lastFaceRanAtMs) {
+            lastFaceRanAtMs = latest.face.ranAtMs;
+            faceRuns += 1;
+          }
+          const lastError = latest.errors[latest.errors.length - 1];
+          if (lastError) {
+            errorLine.textContent = `Error: ${lastError.kind} detect failed - ${lastError.message}`;
+          }
           const freshMetrics = viewportManager.getMetrics();
           if (freshMetrics) {
             renderInferenceOverlay(freshMetrics, latest);
@@ -553,6 +688,20 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     await startInferenceLoop();
   };
 
+  const handleModeChange = async (): Promise<void> => {
+    updateModeControls();
+    const latest = inferenceController?.getLatest();
+    updateInferenceReadout(latest);
+
+    if (!inferenceInput.checked) {
+      return;
+    }
+
+    stopInferenceLoop();
+    errorLine.textContent = 'Error: none';
+    await startInferenceLoop();
+  };
+
   const handleSimulateFaceChange = (): void => {
     const latest = inferenceController?.getLatest();
     updateInferenceReadout(latest);
@@ -571,10 +720,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   mirrorInput.addEventListener('change', handleMirrorChange);
   fakeOverlayInput.addEventListener('change', handleFakeOverlayChange);
   inferenceInput.addEventListener('change', handleInferenceChange);
+  modeSelect.addEventListener('change', handleModeChange);
   simulateFaceInput.addEventListener('change', handleSimulateFaceChange);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
+  updateModeControls();
   applyMirrorMode();
   renderFromMetrics(viewportManager.getMetrics());
   updateInferenceReadout();
@@ -585,6 +736,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     mirrorInput.removeEventListener('change', handleMirrorChange);
     fakeOverlayInput.removeEventListener('change', handleFakeOverlayChange);
     inferenceInput.removeEventListener('change', handleInferenceChange);
+    modeSelect.removeEventListener('change', handleModeChange);
     simulateFaceInput.removeEventListener('change', handleSimulateFaceChange);
     window.removeEventListener('pagehide', handlePageHide);
 

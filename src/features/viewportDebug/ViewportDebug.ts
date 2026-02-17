@@ -2,9 +2,9 @@ import {
   CameraService,
   type CameraServiceError,
 } from '../../services/cameraService';
-import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
+import { createFakeOverlayController } from './fakeOverlayController';
 
 function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics): void {
   const ctx = canvasEl.getContext('2d');
@@ -89,9 +89,6 @@ function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics):
 
 export function mountViewportDebug(root: HTMLElement): () => void {
   const camera = new CameraService();
-  let latestMetrics: ViewportMetrics | null = null;
-  let overlayRenderer: OverlayRenderer | null = null;
-  let rafId: number | null = null;
 
   const title = document.createElement('h1');
   title.textContent = 'ViewportDebug';
@@ -160,6 +157,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     mirrorX: mirrorInput.checked,
   });
   viewportManager.start();
+  const fakeOverlayController = createFakeOverlayController({
+    canvasEl: canvas,
+    drawBase: (metrics) => {
+      drawDiagnostics(canvas, metrics);
+    },
+  });
 
   const syncControlsForState = (): void => {
     const state = camera.getState();
@@ -167,99 +170,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     startButton.disabled = state === 'requesting';
   };
 
-  const stopFakeOverlayLoop = (): void => {
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  };
-
-  const drawFakeOverlayFrame = (): void => {
-    const metrics = latestMetrics;
-    if (!metrics) {
-      return;
-    }
-
-    drawDiagnostics(canvas, metrics);
-
-    if (!overlayRenderer) {
-      return;
-    }
-
-    const faceX = 0.2 * metrics.videoW;
-    const faceY = 0.2 * metrics.videoH;
-    const faceW = 0.4 * metrics.videoW;
-    const faceH = 0.4 * metrics.videoH;
-
-    const landmarks = [
-      { x: faceX, y: faceY, name: 'tl' },
-      { x: faceX + faceW, y: faceY, name: 'tr' },
-      { x: faceX, y: faceY + faceH, name: 'bl' },
-      { x: faceX + faceW, y: faceY + faceH, name: 'br' },
-      { x: faceX + faceW / 2, y: faceY + faceH / 2, name: 'c' },
-    ];
-
-    const hands = [
-      {
-        keypoints: [
-          { x: faceX + faceW * 0.75, y: faceY + faceH * 0.15 },
-          { x: faceX + faceW * 0.85, y: faceY + faceH * 0.25 },
-          { x: faceX + faceW * 0.95, y: faceY + faceH * 0.35 },
-          { x: faceX + faceW * 0.8, y: faceY + faceH * 0.45 },
-          { x: faceX + faceW * 0.9, y: faceY + faceH * 0.55 },
-        ],
-      },
-    ];
-
-    overlayRenderer.drawFaces(
-      [{ bbox: { x: faceX, y: faceY, w: faceW, h: faceH }, score: 0.98, landmarks }],
-      { showScores: true, showLandmarkNames: true },
-    );
-    overlayRenderer.drawHands(hands);
-  };
-
-  const runFakeOverlayLoop = (): void => {
-    if (!fakeOverlayInput.checked) {
-      return;
-    }
-
-    drawFakeOverlayFrame();
-    rafId = requestAnimationFrame(runFakeOverlayLoop);
-  };
-
-  const maybeStartFakeOverlayLoop = (): void => {
-    stopFakeOverlayLoop();
-    if (fakeOverlayInput.checked) {
-      runFakeOverlayLoop();
-    }
-  };
-
   const renderFromMetrics = (metrics: ViewportMetrics | null): void => {
-    latestMetrics = metrics;
+    fakeOverlayController.setMetrics(metrics);
 
     if (!metrics) {
       metricsLine.textContent = 'Metrics: waiting for video metadata';
-      const ctx = canvas.getContext('2d');
-      ctx?.clearRect(0, 0, canvas.width, canvas.height);
-      overlayRenderer = null;
-      stopFakeOverlayLoop();
       return;
-    }
-
-    const transform = createViewportTransform({
-      videoW: metrics.videoW,
-      videoH: metrics.videoH,
-      canvasW: metrics.canvasW,
-      canvasH: metrics.canvasH,
-      opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
-    });
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      if (overlayRenderer) {
-        overlayRenderer.setTransform(transform);
-      } else {
-        overlayRenderer = new OverlayRenderer(ctx, transform);
-      }
     }
 
     metricsLine.textContent =
@@ -270,8 +186,6 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       drawDiagnostics(canvas, metrics);
       return;
     }
-
-    maybeStartFakeOverlayLoop();
   };
 
   const unsubscribeState = camera.onStateChange((state) => {
@@ -313,17 +227,11 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   };
 
   const handleFakeOverlayChange = (): void => {
-    if (fakeOverlayInput.checked) {
-      maybeStartFakeOverlayLoop();
-      return;
-    }
-
-    stopFakeOverlayLoop();
-    renderFromMetrics(viewportManager.getMetrics());
+    fakeOverlayController.setEnabled(fakeOverlayInput.checked);
   };
 
   const handlePageHide = (): void => {
-    stopFakeOverlayLoop();
+    fakeOverlayController.dispose();
     camera.stop();
     camera.detachVideoElement();
     viewportManager.stop();
@@ -350,7 +258,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     unsubscribeError();
     unsubscribeMetrics();
 
-    stopFakeOverlayLoop();
+    fakeOverlayController.dispose();
     viewportManager.stop();
     camera.stop();
     camera.detachVideoElement();

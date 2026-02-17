@@ -23,12 +23,16 @@ export class InferenceScheduler {
     this.facePresenceGate = new PresenceGate(config.faceGraceMs);
   }
 
-  updateFaceDetected(detected: boolean, nowMs: number): void {
+  noteFaceObservation(nowMs: number, detected: boolean): void {
     this.facePresenceGate.update(detected, nowMs);
   }
 
   shouldRunFace(nowMs: number): boolean {
-    return this.faceRateLimiter.shouldRun(nowMs);
+    return this.faceRateLimiter.canRun(nowMs);
+  }
+
+  markFaceRun(nowMs: number): void {
+    this.faceRateLimiter.markRun(nowMs);
   }
 
   shouldRunHand(nowMs: number): boolean {
@@ -36,6 +40,14 @@ export class InferenceScheduler {
       return false;
     }
 
-    return this.handRateLimiter.shouldRun(nowMs);
+    return this.handRateLimiter.canRun(nowMs);
+  }
+
+  markHandRun(nowMs: number): void {
+    this.handRateLimiter.markRun(nowMs);
+  }
+
+  updateFaceDetected(detected: boolean, nowMs: number): void {
+    this.noteFaceObservation(nowMs, detected);
   }
 }

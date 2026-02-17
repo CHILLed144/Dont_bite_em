@@ -8,41 +8,48 @@ describe('InferenceScheduler', () => {
     expect(scheduler.shouldRunHand(0)).toBe(false);
     expect(scheduler.shouldRunHand(50)).toBe(false);
 
-    scheduler.updateFaceDetected(true, 100);
+    scheduler.noteFaceObservation(100, true);
     expect(scheduler.shouldRunHand(100)).toBe(true);
+    scheduler.markHandRun(100);
 
-    scheduler.updateFaceDetected(false, 101);
+    scheduler.noteFaceObservation(101, false);
     expect(scheduler.shouldRunHand(150)).toBe(true);
+    scheduler.markHandRun(150);
 
-    scheduler.updateFaceDetected(false, 302);
+    scheduler.noteFaceObservation(302, false);
     expect(scheduler.shouldRunHand(302)).toBe(false);
   });
 
   it('limits hand and face cadence independently', () => {
     const scheduler = new InferenceScheduler({ faceFps: 10, handFps: 5, faceGraceMs: 500 });
 
-    scheduler.updateFaceDetected(true, 0);
+    scheduler.noteFaceObservation(0, true);
 
     expect(scheduler.shouldRunFace(0)).toBe(true);
+    scheduler.markFaceRun(0);
     expect(scheduler.shouldRunFace(50)).toBe(false);
     expect(scheduler.shouldRunFace(100)).toBe(true);
+    scheduler.markFaceRun(100);
 
     expect(scheduler.shouldRunHand(0)).toBe(true);
+    scheduler.markHandRun(0);
     expect(scheduler.shouldRunHand(199)).toBe(false);
     expect(scheduler.shouldRunHand(200)).toBe(true);
+    scheduler.markHandRun(200);
   });
 
   it('handles backwards time safely across composed modules', () => {
     const scheduler = new InferenceScheduler({ faceFps: 10, handFps: 10, faceGraceMs: 200 });
 
-    scheduler.updateFaceDetected(true, 1000);
+    scheduler.noteFaceObservation(1000, true);
     expect(scheduler.shouldRunHand(1000)).toBe(true);
+    scheduler.markHandRun(1000);
     expect(scheduler.shouldRunHand(1050)).toBe(false);
 
-    scheduler.updateFaceDetected(false, 900);
+    scheduler.noteFaceObservation(900, false);
     expect(scheduler.shouldRunHand(900)).toBe(false);
 
-    scheduler.updateFaceDetected(true, 950);
+    scheduler.noteFaceObservation(950, true);
     expect(scheduler.shouldRunHand(950)).toBe(true);
   });
 });

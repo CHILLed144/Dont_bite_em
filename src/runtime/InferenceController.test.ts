@@ -1,0 +1,281 @@
+import { describe, expect, it } from 'vitest';
+import {
+  type FaceDetector,
+  type HandDetector,
+  type InferenceSchedulerLike,
+  createInferenceController,
+} from './InferenceController';
+import { InferenceScheduler } from './inferenceScheduler';
+
+type FakeSchedulerState = {
+  allowFace: boolean;
+  allowHand: boolean;
+  calls: {
+    shouldRunFace: number;
+    shouldRunHand: number;
+    markFaceRun: number;
+    markHandRun: number;
+    noteFaceObservation: Array<{ nowMs: number; detected: boolean }>;
+  };
+};
+
+function createFakeScheduler(initial?: Partial<FakeSchedulerState>): InferenceSchedulerLike & FakeSchedulerState {
+  const scheduler: InferenceSchedulerLike & FakeSchedulerState = {
+    allowFace: initial?.allowFace ?? false,
+    allowHand: initial?.allowHand ?? false,
+    calls: {
+      shouldRunFace: 0,
+      shouldRunHand: 0,
+      markFaceRun: 0,
+      markHandRun: 0,
+      noteFaceObservation: [],
+    },
+    shouldRunFace(nowMs: number): boolean {
+      void nowMs;
+      scheduler.calls.shouldRunFace += 1;
+      return scheduler.allowFace;
+    },
+    shouldRunHand(nowMs: number): boolean {
+      void nowMs;
+      scheduler.calls.shouldRunHand += 1;
+      return scheduler.allowHand;
+    },
+    markFaceRun(nowMs: number): void {
+      void nowMs;
+      scheduler.calls.markFaceRun += 1;
+    },
+    markHandRun(nowMs: number): void {
+      void nowMs;
+      scheduler.calls.markHandRun += 1;
+    },
+    noteFaceObservation(nowMs: number, detected: boolean): void {
+      scheduler.calls.noteFaceObservation.push({ nowMs, detected });
+    },
+  };
+
+  return scheduler;
+}
+
+function createFaceDetector(options?: {
+  present?: boolean;
+  faces?: any;
+  throwMessage?: string;
+  advanceTimeMs?: number;
+  onCall?: () => void;
+  getClock?: { now: number };
+}): FaceDetector & { calls: number } {
+  const detector = {
+    calls: 0,
+    async detect(): Promise<{ present: boolean; faces?: any }> {
+      detector.calls += 1;
+      options?.onCall?.();
+      if (options?.getClock && options.advanceTimeMs) {
+        options.getClock.now += options.advanceTimeMs;
+      }
+      if (options?.throwMessage) {
+        throw new Error(options.throwMessage);
+      }
+      return {
+        present: options?.present ?? false,
+        faces: options?.faces,
+      };
+    },
+  };
+
+  return detector;
+}
+
+function createHandDetector(options?: {
+  hands?: any;
+  throwMessage?: string;
+  advanceTimeMs?: number;
+  onCall?: () => void;
+  getClock?: { now: number };
+}): HandDetector & { calls: number } {
+  const detector = {
+    calls: 0,
+    async detect(): Promise<{ hands?: any }> {
+      detector.calls += 1;
+      options?.onCall?.();
+      if (options?.getClock && options.advanceTimeMs) {
+        options.getClock.now += options.advanceTimeMs;
+      }
+      if (options?.throwMessage) {
+        throw new Error(options.throwMessage);
+      }
+      return { hands: options?.hands };
+    },
+  };
+
+  return detector;
+}
+
+describe('createInferenceController', () => {
+  it('runs detectors only when scheduler allows', async () => {
+    const scheduler = createFakeScheduler({ allowFace: true, allowHand: false });
+    const faceDetector = createFaceDetector({ present: true });
+    const handDetector = createHandDetector();
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+    });
+
+    await controller.tick(100, 'frame-a');
+
+    expect(faceDetector.calls).toBe(1);
+    expect(handDetector.calls).toBe(0);
+    expect(scheduler.calls.markFaceRun).toBe(1);
+    expect(scheduler.calls.markHandRun).toBe(0);
+
+    scheduler.allowFace = false;
+    scheduler.allowHand = true;
+
+    await controller.tick(200, 'frame-b');
+
+    expect(faceDetector.calls).toBe(1);
+    expect(handDetector.calls).toBe(1);
+    expect(scheduler.calls.markFaceRun).toBe(1);
+    expect(scheduler.calls.markHandRun).toBe(1);
+  });
+
+  it('gates hand by face presence and grace using runtime scheduler', async () => {
+    const scheduler = new InferenceScheduler({ faceFps: 20, handFps: 20, faceGraceMs: 100 });
+    const faceDetector = createFaceDetector({ present: true });
+    const handDetector = createHandDetector({ hands: [{ id: 'h1' }] });
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+      getTimeMs: () => 0,
+    });
+
+    await controller.tick(0, 'frame-0');
+    expect(handDetector.calls).toBe(0);
+
+    await controller.tick(50, 'frame-1');
+    expect(handDetector.calls).toBe(1);
+
+    const absentFaceDetector = createFaceDetector({ present: false });
+    const controllerWithAbsentFace = createInferenceController({
+      scheduler,
+      faceDetector: absentFaceDetector,
+      handDetector,
+      getTimeMs: () => 0,
+    });
+
+    await controllerWithAbsentFace.tick(100, 'frame-2');
+    await controllerWithAbsentFace.tick(130, 'frame-3');
+    expect(handDetector.calls).toBe(2);
+
+    await controllerWithAbsentFace.tick(260, 'frame-4');
+    expect(handDetector.calls).toBe(3);
+
+    await controllerWithAbsentFace.tick(300, 'frame-5');
+    expect(handDetector.calls).toBe(3);
+  });
+
+  it('stores latest results with ranAtMs and measured latency', async () => {
+    const scheduler = createFakeScheduler({ allowFace: true, allowHand: true });
+    const clock = { now: 1000 };
+    const faceDetector = createFaceDetector({
+      present: true,
+      faces: [{ id: 'f1' }],
+      advanceTimeMs: 7,
+      getClock: clock,
+    });
+    const handDetector = createHandDetector({
+      hands: [{ id: 'h1' }],
+      advanceTimeMs: 11,
+      getClock: clock,
+    });
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+      getTimeMs: () => clock.now,
+    });
+
+    await controller.tick(200, 'frame-a');
+
+    const latest = controller.getLatest();
+    expect(latest.face).toEqual({
+      present: true,
+      data: [{ id: 'f1' }],
+      ranAtMs: 200,
+      latencyMs: 7,
+    });
+    expect(latest.hand).toEqual({
+      data: [{ id: 'h1' }],
+      ranAtMs: 200,
+      latencyMs: 11,
+    });
+  });
+
+  it('records detector errors and does not mark cadence on failed detect', async () => {
+    const scheduler = createFakeScheduler({ allowFace: true, allowHand: true });
+    const faceDetector = createFaceDetector({ throwMessage: 'face fail' });
+    const handDetector = createHandDetector({ throwMessage: 'hand fail' });
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+    });
+
+    await controller.tick(300, 'frame-x');
+
+    const latest = controller.getLatest();
+    expect(latest.errors).toEqual([
+      { kind: 'face', atMs: 300, message: 'face fail' },
+      { kind: 'hand', atMs: 300, message: 'hand fail' },
+    ]);
+    expect(scheduler.calls.markFaceRun).toBe(0);
+    expect(scheduler.calls.markHandRun).toBe(0);
+  });
+
+  it('samples hand eligibility before face run and runs face first when both eligible', async () => {
+    const events: string[] = [];
+    const scheduler: InferenceSchedulerLike = {
+      shouldRunFace: () => {
+        events.push('check-face');
+        return true;
+      },
+      shouldRunHand: () => {
+        events.push('check-hand');
+        return false;
+      },
+      markFaceRun: () => {
+        events.push('mark-face');
+      },
+      markHandRun: () => {
+        events.push('mark-hand');
+      },
+      noteFaceObservation: () => {
+        events.push('note-face');
+      },
+    };
+
+    const faceDetector = createFaceDetector({
+      present: true,
+      onCall: () => events.push('run-face'),
+    });
+    const handDetector = createHandDetector({
+      onCall: () => events.push('run-hand'),
+    });
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+    });
+
+    await controller.tick(400, 'frame-y');
+
+    expect(events).toEqual(['check-face', 'check-hand', 'run-face', 'note-face', 'mark-face']);
+    expect(handDetector.calls).toBe(0);
+  });
+});

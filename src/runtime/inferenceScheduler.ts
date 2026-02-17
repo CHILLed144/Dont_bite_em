@@ -1,0 +1,41 @@
+import { PresenceGate } from './presenceGate';
+import { RateLimiter } from './rateLimiter';
+
+export type InferenceSchedulerConfig = {
+  faceFps: number;
+  handFps: number;
+  faceGraceMs: number;
+};
+
+/**
+ * Thin composition for runtime inference cadence + face-presence gating.
+ *
+ * Hand inference is eligible only when face presence gate is true.
+ */
+export class InferenceScheduler {
+  private readonly faceRateLimiter: RateLimiter;
+  private readonly handRateLimiter: RateLimiter;
+  private readonly facePresenceGate: PresenceGate;
+
+  constructor(config: InferenceSchedulerConfig) {
+    this.faceRateLimiter = new RateLimiter(config.faceFps);
+    this.handRateLimiter = new RateLimiter(config.handFps);
+    this.facePresenceGate = new PresenceGate(config.faceGraceMs);
+  }
+
+  updateFaceDetected(detected: boolean, nowMs: number): void {
+    this.facePresenceGate.update(detected, nowMs);
+  }
+
+  shouldRunFace(nowMs: number): boolean {
+    return this.faceRateLimiter.shouldRun(nowMs);
+  }
+
+  shouldRunHand(nowMs: number): boolean {
+    if (!this.facePresenceGate.getState()) {
+      return false;
+    }
+
+    return this.handRateLimiter.shouldRun(nowMs);
+  }
+}

@@ -20,11 +20,23 @@
   - Toggle `MirrorX` on and off.
   - Video flips horizontally.
   - Overlay diagnostics and fake overlay flip and remain aligned with the mirrored/unmirrored display.
+- Inference (fake) scheduling + gating:
+  - Enable `Inference (fake)`.
+  - Enable `Simulate face present`.
+  - `faceRuns` increases at about 12/s and `handRuns` increases at about 6/s.
+  - `facePresent` becomes `true`.
+- Grace/hysteresis behavior:
+  - Disable `Simulate face present`.
+  - `handRuns` stops increasing.
+  - `facePresent` remains `true` for about 500ms, then turns `false`.
 - Retina / high-DPR crispness:
   - On a high-DPR display, diagnostics and fake overlay points should stay sharp (not blurry) and aligned.
 - Optional mobile orientation:
   - On mobile, rotate orientation.
   - Overlay remains aligned after layout settles.
+- Repeated toggle stability:
+  - Toggle `Inference (fake)` on/off several times.
+  - Confirm overlays render correctly each time and there is no duplicate-loop behavior or console spam.
 
 ## Cleanup
 - Click `Stop` and confirm stream stops.

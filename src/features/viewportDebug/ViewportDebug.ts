@@ -3,9 +3,23 @@ import {
   type CameraServiceError,
 } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
+import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
+import {
+  createInferenceController,
+  type FaceDetector,
+  type HandDetector,
+  type InferenceControllerLatest,
+  type VideoFrameSource,
+} from '../../runtime/InferenceController';
+import { InferenceScheduler } from '../../runtime/inferenceScheduler';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 import { createFakeOverlayController } from './fakeOverlayController';
+
+type FaceBox = { x: number; y: number; w: number; h: number };
+type FacePoint = { x: number; y: number; name?: string };
+type FaceOverlay = { bbox: FaceBox; score?: number; landmarks?: FacePoint[] };
+type HandOverlay = { keypoints: Array<{ x: number; y: number; name?: string }> };
 
 function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics): void {
   const ctx = canvasEl.getContext('2d');
@@ -88,6 +102,98 @@ function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics):
   ctx.restore();
 }
 
+class FakeFaceDetector implements FaceDetector {
+  public calls = 0;
+
+  private readonly getSimulatedPresent: () => boolean;
+  private readonly getMetrics: () => ViewportMetrics | null;
+
+  constructor(args: { getSimulatedPresent: () => boolean; getMetrics: () => ViewportMetrics | null }) {
+    this.getSimulatedPresent = args.getSimulatedPresent;
+    this.getMetrics = args.getMetrics;
+  }
+
+  async detect(_frame: VideoFrameSource): Promise<{ present: boolean; faces?: FaceOverlay[] }> {
+    this.calls += 1;
+    const present = this.getSimulatedPresent();
+
+    if (!present) {
+      return { present: false };
+    }
+
+    const metrics = this.getMetrics();
+    if (!metrics) {
+      return { present: true };
+    }
+
+    const faceX = 0.2 * metrics.videoW;
+    const faceY = 0.2 * metrics.videoH;
+    const faceW = 0.4 * metrics.videoW;
+    const faceH = 0.4 * metrics.videoH;
+
+    return {
+      present: true,
+      faces: [
+        {
+          bbox: { x: faceX, y: faceY, w: faceW, h: faceH },
+          score: 0.99,
+          landmarks: [
+            { x: faceX, y: faceY, name: 'tl' },
+            { x: faceX + faceW, y: faceY, name: 'tr' },
+            { x: faceX, y: faceY + faceH, name: 'bl' },
+            { x: faceX + faceW, y: faceY + faceH, name: 'br' },
+            { x: faceX + faceW / 2, y: faceY + faceH / 2, name: 'c' },
+          ],
+        },
+      ],
+    };
+  }
+}
+
+class FakeHandDetector implements HandDetector {
+  public calls = 0;
+
+  private readonly getSimulatedPresent: () => boolean;
+  private readonly getMetrics: () => ViewportMetrics | null;
+
+  constructor(args: { getSimulatedPresent: () => boolean; getMetrics: () => ViewportMetrics | null }) {
+    this.getSimulatedPresent = args.getSimulatedPresent;
+    this.getMetrics = args.getMetrics;
+  }
+
+  async detect(_frame: VideoFrameSource): Promise<{ hands?: HandOverlay[] }> {
+    this.calls += 1;
+
+    if (!this.getSimulatedPresent()) {
+      return {};
+    }
+
+    const metrics = this.getMetrics();
+    if (!metrics) {
+      return {};
+    }
+
+    const faceX = 0.2 * metrics.videoW;
+    const faceY = 0.2 * metrics.videoH;
+    const faceW = 0.4 * metrics.videoW;
+    const faceH = 0.4 * metrics.videoH;
+
+    return {
+      hands: [
+        {
+          keypoints: [
+            { x: faceX + faceW * 0.75, y: faceY + faceH * 0.15 },
+            { x: faceX + faceW * 0.85, y: faceY + faceH * 0.25 },
+            { x: faceX + faceW * 0.95, y: faceY + faceH * 0.35 },
+            { x: faceX + faceW * 0.8, y: faceY + faceH * 0.45 },
+            { x: faceX + faceW * 0.9, y: faceY + faceH * 0.55 },
+          ],
+        },
+      ],
+    };
+  }
+}
+
 export function mountViewportDebug(root: HTMLElement): () => void {
   const camera = new CameraService();
 
@@ -119,7 +225,28 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   fakeOverlayInput.checked = false;
   fakeOverlayLabel.append(fakeOverlayInput, document.createTextNode(' Fake overlay'));
 
-  controls.append(startButton, stopButton, mirrorLabel, fakeOverlayLabel);
+  const inferenceLabel = document.createElement('label');
+  inferenceLabel.className = 'vp-toggle';
+  const inferenceInput = document.createElement('input');
+  inferenceInput.type = 'checkbox';
+  inferenceInput.checked = false;
+  inferenceLabel.append(inferenceInput, document.createTextNode(' Inference (fake)'));
+
+  const simulateFaceLabel = document.createElement('label');
+  simulateFaceLabel.className = 'vp-toggle';
+  const simulateFaceInput = document.createElement('input');
+  simulateFaceInput.type = 'checkbox';
+  simulateFaceInput.checked = false;
+  simulateFaceLabel.append(simulateFaceInput, document.createTextNode(' Simulate face present'));
+
+  controls.append(
+    startButton,
+    stopButton,
+    mirrorLabel,
+    fakeOverlayLabel,
+    inferenceLabel,
+    simulateFaceLabel,
+  );
 
   const stateLine = document.createElement('p');
   const stateValue = document.createElement('span');
@@ -148,7 +275,11 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   metricsLine.className = 'vp-metrics';
   metricsLine.textContent = 'Metrics: waiting for video metadata';
 
-  root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine);
+  const inferenceLine = document.createElement('p');
+  inferenceLine.className = 'vp-metrics';
+  inferenceLine.textContent = 'Inference(fake): off';
+
+  root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine, inferenceLine);
 
   const preview = new VideoPreviewBinder(camera, video);
   preview.attach();
@@ -159,6 +290,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     mirrorX: mirrorInput.checked,
   });
   viewportManager.start();
+
   const fakeOverlayController = createFakeOverlayController({
     canvasEl: canvas,
     drawBase: (metrics) => {
@@ -166,10 +298,173 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     },
   });
 
+  const ctx = canvas.getContext('2d');
+  let inferenceRafId: number | null = null;
+  let inferenceInFlight = false;
+  let inferenceLoopGeneration = 0;
+  let inferenceRenderer: OverlayRenderer | null = null;
+  let inferenceScheduler: InferenceScheduler | null = null;
+  let inferenceController: ReturnType<typeof createInferenceController> | null = null;
+  let fakeFaceDetector: FakeFaceDetector | null = null;
+  let fakeHandDetector: FakeHandDetector | null = null;
+
   const syncControlsForState = (): void => {
     const state = camera.getState();
     startButton.hidden = state === 'streaming';
     startButton.disabled = state === 'requesting';
+  };
+
+  const updateInferenceReadout = (latest?: InferenceControllerLatest): void => {
+    const mode = inferenceInput.checked ? 'on' : 'off';
+    const faceRuns = fakeFaceDetector?.calls ?? 0;
+    const handRuns = fakeHandDetector?.calls ?? 0;
+    const facePresent = inferenceScheduler?.isFacePresent() ?? false;
+    const faceLatency = latest?.face?.latencyMs;
+    const handLatency = latest?.hand?.latencyMs;
+
+    inferenceLine.textContent =
+      `Inference(fake): ${mode} | faceRuns=${faceRuns} handRuns=${handRuns} ` +
+      `facePresent=${String(facePresent)} ` +
+      `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'} ` +
+      `lastHandLatencyMs=${typeof handLatency === 'number' ? handLatency.toFixed(1) : 'n/a'}`;
+  };
+
+  const stopInferenceLoop = (): void => {
+    inferenceLoopGeneration += 1;
+    inferenceInFlight = false;
+    if (inferenceRafId !== null) {
+      cancelAnimationFrame(inferenceRafId);
+      inferenceRafId = null;
+    }
+    inferenceRenderer = null;
+    inferenceScheduler = null;
+    inferenceController = null;
+    fakeFaceDetector = null;
+    fakeHandDetector = null;
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  };
+
+  const renderInferenceOverlay = (metrics: ViewportMetrics, latest: InferenceControllerLatest): void => {
+    if (!ctx) {
+      return;
+    }
+
+    drawDiagnostics(canvas, metrics);
+
+    const transform = createViewportTransform({
+      videoW: metrics.videoW,
+      videoH: metrics.videoH,
+      canvasW: metrics.canvasW,
+      canvasH: metrics.canvasH,
+      opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
+    });
+
+    if (inferenceRenderer) {
+      inferenceRenderer.setTransform(transform);
+    } else {
+      inferenceRenderer = new OverlayRenderer(ctx, transform);
+    }
+
+    const faces: FaceOverlay[] = Array.isArray(latest.face?.data)
+      ? (latest.face.data as FaceOverlay[])
+      : [];
+    const hands: HandOverlay[] = Array.isArray(latest.hand?.data)
+      ? (latest.hand.data as HandOverlay[])
+      : [];
+
+    inferenceRenderer.drawFaces(faces, { showScores: true, showLandmarkNames: true });
+    inferenceRenderer.drawHands(hands);
+    inferenceRenderer.drawStats({
+      faceMs: latest.face?.latencyMs,
+      handMs: latest.hand?.latencyMs,
+    });
+  };
+
+  const startInferenceLoop = async (): Promise<void> => {
+    const generation = inferenceLoopGeneration + 1;
+    inferenceLoopGeneration = generation;
+
+    if (camera.getState() !== 'streaming') {
+      try {
+        await camera.start({ facingMode: 'user', audio: false });
+      } catch {
+        inferenceInput.checked = false;
+        updateInferenceReadout();
+        return;
+      }
+    }
+
+    if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
+      return;
+    }
+
+    fakeFaceDetector = new FakeFaceDetector({
+      getSimulatedPresent: () => simulateFaceInput.checked,
+      getMetrics: () => viewportManager.getMetrics(),
+    });
+    fakeHandDetector = new FakeHandDetector({
+      getSimulatedPresent: () => simulateFaceInput.checked,
+      getMetrics: () => viewportManager.getMetrics(),
+    });
+    inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
+    inferenceController = createInferenceController({
+      scheduler: inferenceScheduler,
+      faceDetector: fakeFaceDetector,
+      handDetector: fakeHandDetector,
+    });
+
+    fakeOverlayController.setEnabled(false);
+
+    const runFrame = (): void => {
+      if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
+        return;
+      }
+
+      if (inferenceInFlight) {
+        inferenceRafId = requestAnimationFrame(runFrame);
+        return;
+      }
+
+      inferenceInFlight = true;
+
+      const nowMs = performance.now();
+      const frame = video;
+      const activeController = inferenceController;
+      const activeScheduler = inferenceScheduler;
+      const metrics = viewportManager.getMetrics();
+
+      if (!activeController || !activeScheduler || !metrics) {
+        inferenceInFlight = false;
+        inferenceRafId = requestAnimationFrame(runFrame);
+        return;
+      }
+
+      void activeController
+        .tick(nowMs, frame)
+        .then(() => {
+          if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
+            return;
+          }
+
+          const latest = activeController.getLatest();
+          const freshMetrics = viewportManager.getMetrics();
+          if (freshMetrics) {
+            renderInferenceOverlay(freshMetrics, latest);
+          }
+          updateInferenceReadout(latest);
+        })
+        .finally(() => {
+          inferenceInFlight = false;
+          if (inferenceInput.checked && generation === inferenceLoopGeneration) {
+            inferenceRafId = requestAnimationFrame(runFrame);
+          }
+        });
+    };
+
+    updateInferenceReadout();
+    inferenceRafId = requestAnimationFrame(runFrame);
   };
 
   const renderFromMetrics = (metrics: ViewportMetrics | null): void => {
@@ -183,6 +478,10 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     metricsLine.textContent =
       `Metrics: video=${metrics.videoW}x${metrics.videoH}, css=${Math.round(metrics.canvasCssW)}x${Math.round(metrics.canvasCssH)}, ` +
       `backing=${metrics.canvasW}x${metrics.canvasH}, dpr=${metrics.dpr.toFixed(2)}, mirrorX=${String(metrics.mirrorX)}`;
+
+    if (inferenceInput.checked) {
+      return;
+    }
 
     if (!fakeOverlayInput.checked) {
       drawDiagnostics(canvas, metrics);
@@ -213,8 +512,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   };
 
   const handleStopClick = (): void => {
+    inferenceInput.checked = false;
+    stopInferenceLoop();
     camera.stop();
+    fakeOverlayController.setEnabled(fakeOverlayInput.checked);
     renderFromMetrics(viewportManager.getMetrics());
+    updateInferenceReadout();
   };
 
   const applyMirrorMode = (): void => {
@@ -229,10 +532,34 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   };
 
   const handleFakeOverlayChange = (): void => {
+    if (inferenceInput.checked) {
+      fakeOverlayController.setEnabled(false);
+      return;
+    }
+
     fakeOverlayController.setEnabled(fakeOverlayInput.checked);
   };
 
+  const handleInferenceChange = async (): Promise<void> => {
+    if (!inferenceInput.checked) {
+      stopInferenceLoop();
+      fakeOverlayController.setEnabled(fakeOverlayInput.checked);
+      renderFromMetrics(viewportManager.getMetrics());
+      updateInferenceReadout();
+      return;
+    }
+
+    errorLine.textContent = 'Error: none';
+    await startInferenceLoop();
+  };
+
+  const handleSimulateFaceChange = (): void => {
+    const latest = inferenceController?.getLatest();
+    updateInferenceReadout(latest);
+  };
+
   const handlePageHide = (): void => {
+    stopInferenceLoop();
     fakeOverlayController.dispose();
     preview.detach();
     camera.stop();
@@ -243,23 +570,29 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   stopButton.addEventListener('click', handleStopClick);
   mirrorInput.addEventListener('change', handleMirrorChange);
   fakeOverlayInput.addEventListener('change', handleFakeOverlayChange);
+  inferenceInput.addEventListener('change', handleInferenceChange);
+  simulateFaceInput.addEventListener('change', handleSimulateFaceChange);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
   applyMirrorMode();
   renderFromMetrics(viewportManager.getMetrics());
+  updateInferenceReadout();
 
   return () => {
     startButton.removeEventListener('click', handleStartClick);
     stopButton.removeEventListener('click', handleStopClick);
     mirrorInput.removeEventListener('change', handleMirrorChange);
     fakeOverlayInput.removeEventListener('change', handleFakeOverlayChange);
+    inferenceInput.removeEventListener('change', handleInferenceChange);
+    simulateFaceInput.removeEventListener('change', handleSimulateFaceChange);
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();
     unsubscribeError();
     unsubscribeMetrics();
 
+    stopInferenceLoop();
     fakeOverlayController.dispose();
     viewportManager.stop();
     preview.detach();

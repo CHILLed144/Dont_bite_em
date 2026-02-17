@@ -47,6 +47,10 @@ export class InferenceScheduler {
     this.handRateLimiter.markRun(nowMs);
   }
 
+  isFacePresent(): boolean {
+    return this.facePresenceGate.getState();
+  }
+
   updateFaceDetected(detected: boolean, nowMs: number): void {
     this.noteFaceObservation(nowMs, detected);
   }

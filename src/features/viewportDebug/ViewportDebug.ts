@@ -2,6 +2,7 @@ import {
   CameraService,
   type CameraServiceError,
 } from '../../services/cameraService';
+import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { createViewportTransform } from '../../render/ViewportTransform';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 import { createFakeOverlayController } from './fakeOverlayController';
@@ -149,7 +150,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
   root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine);
 
-  camera.attachVideoElement(video);
+  const preview = new VideoPreviewBinder(camera, video);
+  preview.attach();
 
   const viewportManager = new ViewportManager({
     videoEl: video,
@@ -232,8 +234,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
   const handlePageHide = (): void => {
     fakeOverlayController.dispose();
+    preview.detach();
     camera.stop();
-    camera.detachVideoElement();
     viewportManager.stop();
   };
 
@@ -260,7 +262,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
     fakeOverlayController.dispose();
     viewportManager.stop();
+    preview.detach();
     camera.stop();
-    camera.detachVideoElement();
   };
 }

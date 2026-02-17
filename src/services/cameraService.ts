@@ -36,7 +36,6 @@ type ErrorListener = (error: CameraServiceError) => void;
 export class CameraService {
   private state: CameraState = 'idle';
   private stream: MediaStream | null = null;
-  private videoElement: HTMLVideoElement | null = null;
   private activeVideoTrack: MediaStreamTrack | null = null;
   private activeVideoTrackEndedListener: (() => void) | null = null;
   private readonly stateListeners = new Set<StateListener>();
@@ -87,7 +86,6 @@ export class CameraService {
       this.stream = stream;
       this.attachTrackEndedListener(stream);
       this.setState('streaming');
-      this.attachCurrentStreamToVideo();
       return stream;
     } catch (error) {
       const mapped = this.mapError(error);
@@ -101,7 +99,6 @@ export class CameraService {
       if (this.state !== 'idle') {
         this.setState('idle');
       }
-      this.clearVideoElementStream();
       return;
     }
 
@@ -129,17 +126,6 @@ export class CameraService {
     };
   }
 
-  public attachVideoElement(video: HTMLVideoElement): void {
-    this.videoElement = video;
-    if (this.stream) {
-      this.attachCurrentStreamToVideo();
-    }
-  }
-
-  public detachVideoElement(): void {
-    this.videoElement = null;
-  }
-
   private stopInternal(): void {
     const current = this.stream;
     if (!current) {
@@ -153,26 +139,6 @@ export class CameraService {
     }
 
     this.stream = null;
-    this.clearVideoElementStream();
-  }
-
-  private attachCurrentStreamToVideo(): void {
-    if (!this.videoElement || !this.stream) {
-      return;
-    }
-
-    this.videoElement.srcObject = this.stream;
-
-    const playResult = this.videoElement.play();
-    if (playResult && typeof playResult.catch === 'function') {
-      playResult.catch(() => undefined);
-    }
-  }
-
-  private clearVideoElementStream(): void {
-    if (this.videoElement) {
-      this.videoElement.srcObject = null;
-    }
   }
 
   private attachTrackEndedListener(stream: MediaStream): void {

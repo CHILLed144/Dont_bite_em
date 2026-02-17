@@ -2,6 +2,7 @@ import {
   CameraService,
   type CameraServiceError,
 } from '../../services/cameraService';
+import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 
 export function mountCameraDebug(root: HTMLElement): () => void {
   const camera = new CameraService();
@@ -36,7 +37,8 @@ export function mountCameraDebug(root: HTMLElement): () => void {
 
   root.replaceChildren(title, controls, stateLine, errorLine, video);
 
-  camera.attachVideoElement(video);
+  const preview = new VideoPreviewBinder(camera, video);
+  preview.attach();
 
   const syncControlsForState = (): void => {
     const state = camera.getState();
@@ -72,8 +74,8 @@ export function mountCameraDebug(root: HTMLElement): () => void {
   syncControlsForState();
 
   const handlePageHide = (): void => {
+    preview.detach();
     camera.stop();
-    camera.detachVideoElement();
   };
 
   window.addEventListener('pagehide', handlePageHide);
@@ -86,7 +88,7 @@ export function mountCameraDebug(root: HTMLElement): () => void {
     unsubscribeState();
     unsubscribeError();
 
+    preview.detach();
     camera.stop();
-    camera.detachVideoElement();
   };
 }

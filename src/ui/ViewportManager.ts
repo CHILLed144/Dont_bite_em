@@ -1,13 +1,10 @@
-export type ViewportMetrics = {
-  videoW: number;
-  videoH: number;
-  canvasCssW: number;
-  canvasCssH: number;
-  canvasW: number;
-  canvasH: number;
-  dpr: number;
-  mirrorX: boolean;
-};
+import { getVideoCssSize, syncCanvasSize } from './viewportDom';
+import {
+  areMetricsEqual,
+  computeCanvasBackingStoreSize,
+  computeViewportMetrics,
+  type ViewportMetrics,
+} from './viewportMetrics';
 
 export type ViewportManagerArgs = {
   videoEl: HTMLVideoElement;
@@ -15,87 +12,8 @@ export type ViewportManagerArgs = {
   mirrorX?: boolean;
 };
 
-export type CanvasBackingStoreSize = {
-  canvasW: number;
-  canvasH: number;
-  dpr: number;
-};
-
-export function computeCanvasBackingStoreSize(
-  cssW: number,
-  cssH: number,
-  dpr: number,
-): CanvasBackingStoreSize {
-  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-
-  // Use nearest-integer rounding to avoid systematic undersizing/oversizing.
-  return {
-    canvasW: Math.round(cssW * safeDpr),
-    canvasH: Math.round(cssH * safeDpr),
-    dpr: safeDpr,
-  };
-}
-
-function formatCssPx(value: number): string {
-  return `${value}px`;
-}
-
-function syncCanvasSize(
-  canvasEl: HTMLCanvasElement,
-  cssW: number,
-  cssH: number,
-  canvasW: number,
-  canvasH: number,
-): void {
-  const cssWidth = formatCssPx(cssW);
-  const cssHeight = formatCssPx(cssH);
-
-  if (canvasEl.style.width !== cssWidth) {
-    canvasEl.style.width = cssWidth;
-  }
-
-  if (canvasEl.style.height !== cssHeight) {
-    canvasEl.style.height = cssHeight;
-  }
-
-  // Avoid unnecessary backing-store resets because assigning width/height clears bitmap.
-  if (canvasEl.width !== canvasW) {
-    canvasEl.width = canvasW;
-  }
-
-  if (canvasEl.height !== canvasH) {
-    canvasEl.height = canvasH;
-  }
-}
-
-function getVideoCssSize(videoEl: HTMLVideoElement): { cssW: number; cssH: number } {
-  const rect = videoEl.getBoundingClientRect();
-  return {
-    cssW: Math.max(0, rect.width),
-    cssH: Math.max(0, rect.height),
-  };
-}
-
-function areMetricsEqual(a: ViewportMetrics | null, b: ViewportMetrics | null): boolean {
-  if (a === b) {
-    return true;
-  }
-
-  if (!a || !b) {
-    return false;
-  }
-
-  return (
-    a.videoW === b.videoW &&
-    a.videoH === b.videoH &&
-    a.canvasCssW === b.canvasCssW &&
-    a.canvasCssH === b.canvasCssH &&
-    a.canvasW === b.canvasW &&
-    a.canvasH === b.canvasH &&
-    a.dpr === b.dpr &&
-    a.mirrorX === b.mirrorX
-  );
-}
+export type { CanvasBackingStoreSize, ViewportMetrics } from './viewportMetrics';
+export { computeCanvasBackingStoreSize } from './viewportMetrics';
 
 export class ViewportManager {
   private readonly videoEl: HTMLVideoElement;
@@ -196,23 +114,20 @@ export class ViewportManager {
   private refreshMetrics(): void {
     const { cssW, cssH } = getVideoCssSize(this.videoEl);
     const dpr = window.devicePixelRatio;
-    const { canvasW, canvasH, dpr: safeDpr } = computeCanvasBackingStoreSize(cssW, cssH, dpr);
+    const computed = computeViewportMetrics({
+      videoW: this.videoEl.videoWidth,
+      videoH: this.videoEl.videoHeight,
+      canvasCssW: cssW,
+      canvasCssH: cssH,
+      dpr,
+      mirrorX: this.mirrorX,
+    });
+
+    const { canvasW, canvasH } = computeCanvasBackingStoreSize(cssW, cssH, dpr);
 
     syncCanvasSize(this.canvasEl, cssW, cssH, canvasW, canvasH);
 
-    const nextMetrics =
-      this.videoEl.videoWidth > 0 && this.videoEl.videoHeight > 0
-        ? {
-            videoW: this.videoEl.videoWidth,
-            videoH: this.videoEl.videoHeight,
-            canvasCssW: cssW,
-            canvasCssH: cssH,
-            canvasW,
-            canvasH,
-            dpr: safeDpr,
-            mirrorX: this.mirrorX,
-          }
-        : null;
+    const nextMetrics = computed;
 
     if (areMetricsEqual(this.metrics, nextMetrics)) {
       return;

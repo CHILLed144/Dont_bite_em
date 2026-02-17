@@ -187,47 +187,6 @@ describe('CameraService', () => {
     }
   });
 
-  it('attaches stream to video, tolerates play rejection, and clears srcObject on stop', async () => {
-    const service = new CameraService();
-    const stream = createMockStream(['video']);
-    getUserMedia.mockResolvedValueOnce(stream);
-
-    const video = {
-      srcObject: null as MediaStream | null,
-      play: vi.fn().mockRejectedValue(new Error('autoplay blocked')),
-    } as unknown as HTMLVideoElement;
-
-    service.attachVideoElement(video);
-
-    await expect(service.start()).resolves.toBe(stream);
-
-    expect(video.srcObject).toBe(stream);
-    expect(video.play).toHaveBeenCalledTimes(1);
-
-    service.stop();
-
-    expect(video.srcObject).toBeNull();
-  });
-
-  it('detaches video element reference so future starts do not mutate old element', async () => {
-    const service = new CameraService();
-    const video = {
-      srcObject: null as MediaStream | null,
-      play: vi.fn().mockResolvedValue(undefined),
-    } as unknown as HTMLVideoElement;
-
-    service.attachVideoElement(video);
-    service.detachVideoElement();
-
-    const stream = createMockStream(['x']);
-    getUserMedia.mockResolvedValueOnce(stream);
-
-    await service.start();
-
-    expect(video.srcObject).toBeNull();
-    expect(video.play).not.toHaveBeenCalled();
-  });
-
   it('lists only video input devices', async () => {
     const service = new CameraService();
     enumerateDevices.mockResolvedValueOnce([
@@ -247,14 +206,8 @@ describe('CameraService', () => {
     const stream = createMockStream(['ended']);
     getUserMedia.mockResolvedValueOnce(stream);
 
-    const video = {
-      srcObject: null as MediaStream | null,
-      play: vi.fn().mockResolvedValue(undefined),
-    } as unknown as HTMLVideoElement;
-
     const errors: CameraServiceError[] = [];
     service.onError((error) => errors.push(error));
-    service.attachVideoElement(video);
 
     await service.start();
     const track = stream.getVideoTracks()[0] as MockTrack;
@@ -263,7 +216,6 @@ describe('CameraService', () => {
 
     expect(service.getState()).toBe('error');
     expect(service.getStream()).toBeNull();
-    expect(video.srcObject).toBeNull();
     expect(errors.at(-1)).toMatchObject({
       code: 'UNKNOWN',
       message: 'Camera stream ended unexpectedly.',

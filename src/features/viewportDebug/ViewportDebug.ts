@@ -450,12 +450,20 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       ? (latest.hand.data as HandOverlay[])
       : [];
 
+    ctx.save();
+    ctx.strokeStyle = '#ff3b30';
+    ctx.fillStyle = '#ff3b30';
+    ctx.lineWidth = Math.max(2, metrics.dpr * 2);
     inferenceRenderer.drawFaces(faces, { showScores: true, showLandmarkNames: true });
+    ctx.strokeStyle = '#39ff88';
+    ctx.fillStyle = '#39ff88';
     inferenceRenderer.drawHands(hands);
+    ctx.fillStyle = '#ffffff';
     inferenceRenderer.drawStats({
       faceMs: latest.face?.latencyMs,
       ...(isFakeMode ? { handMs: latest.hand?.latencyMs } : {}),
     });
+    ctx.restore();
 
     ctx.save();
     ctx.font = `${Math.max(12, Math.round(12 * metrics.dpr))}px monospace`;

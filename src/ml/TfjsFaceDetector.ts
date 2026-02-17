@@ -33,9 +33,12 @@ export type TfjsFaceDetectorConfig = {
 type VideoLikeFrame = {
   videoWidth: number;
   videoHeight: number;
+  width?: number;
+  height?: number;
   nodeName?: string;
   tagName?: string;
 };
+type FrameSize = { videoWidth: number; videoHeight: number };
 
 const DEFAULT_CONFIG: Required<Pick<TfjsFaceDetectorConfig, 'maxFaces' | 'scoreThreshold' | 'runtime' | 'modelType'>> = {
   maxFaces: 1,
@@ -50,6 +53,9 @@ export class TfjsFaceDetector {
   private detector?: TfjsModelFaceDetector;
 
   private loadPromise?: Promise<void>;
+  private debugFrameCount = 0;
+  private scratchCanvas: HTMLCanvasElement | null = null;
+  private scratchCtx: CanvasRenderingContext2D | null = null;
 
   constructor(config?: TfjsFaceDetectorConfig) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -96,10 +102,36 @@ export class TfjsFaceDetector {
       throw new Error('TfjsFaceDetector failed to initialize the face model.');
     }
 
-    const rawFaces = await model.estimateFaces(video as never, { flipHorizontal: false });
+    const modelInput = this.toModelInput(video);
+    const rawFaces = await model.estimateFaces(modelInput as never, { flipHorizontal: false });
     const faces = rawFaces
-      .map((face) => this.toCanonicalFace(face))
+      .map((face) =>
+        this.toCanonicalFace(face, { videoWidth: video.videoWidth, videoHeight: video.videoHeight }),
+      )
       .filter((face): face is FaceDetection => face !== null);
+    this.debugFrameCount += 1;
+    if (this.debugFrameCount % 15 === 0) {
+      const firstRaw = rawFaces[0];
+      const firstMapped = faces[0];
+      const rawScore = firstRaw ? this.extractScore(firstRaw) : undefined;
+      // Temporary debugging signal for TFJS->canonical mapping path in live camera runs.
+      console.debug('[TfjsFaceDetector]', {
+        frame: this.debugFrameCount,
+        rawFaces: rawFaces.length,
+        mappedFaces: faces.length,
+        firstRawBox: firstRaw?.box,
+        firstRawKeypoints: firstRaw?.keypoints?.slice(0, 3),
+        firstRawScore: rawScore,
+        firstMappedBox: firstMapped?.bbox,
+        inputSize: {
+          width: (modelInput as { width?: unknown }).width,
+          height: (modelInput as { height?: unknown }).height,
+          videoWidth: video.videoWidth,
+          videoHeight: video.videoHeight,
+        },
+        threshold: this.config.scoreThreshold ?? DEFAULT_CONFIG.scoreThreshold,
+      });
+    }
 
     return {
       present: faces.length > 0,
@@ -111,6 +143,8 @@ export class TfjsFaceDetector {
     this.detector?.dispose();
     this.detector = undefined;
     this.loadPromise = undefined;
+    this.scratchCanvas = null;
+    this.scratchCtx = null;
   }
 
   private buildModelConfig(): MediaPipeFaceDetectorMediaPipeModelConfig | MediaPipeFaceDetectorTfjsModelConfig {
@@ -140,13 +174,12 @@ export class TfjsFaceDetector {
     };
   }
 
-  private toCanonicalFace(face: TfjsFace): FaceDetection | null {
-    const x = this.toFiniteNumber(face.box.xMin);
-    const y = this.toFiniteNumber(face.box.yMin);
-    const w = this.toFiniteNumber(face.box.width);
-    const h = this.toFiniteNumber(face.box.height);
-
-    if (x === null || y === null || w === null || h === null) {
+  private toCanonicalFace(
+    face: TfjsFace,
+    frameSize: FrameSize,
+  ): FaceDetection | null {
+    const canonicalBox = this.toCanonicalBox(face, frameSize);
+    if (!canonicalBox) {
       return null;
     }
 
@@ -158,8 +191,69 @@ export class TfjsFaceDetector {
     }
 
     return {
-      bbox: { x, y, w, h },
+      bbox: canonicalBox,
       ...(score !== undefined ? { score } : {}),
+    };
+  }
+
+  private toCanonicalBox(face: TfjsFace, frameSize: FrameSize): FaceBox | null {
+    const x = this.toFiniteNumber(face.box.xMin);
+    const y = this.toFiniteNumber(face.box.yMin);
+    const width = this.toFiniteNumber(face.box.width);
+    const height = this.toFiniteNumber(face.box.height);
+    const xMax = this.toFiniteNumber(face.box.xMax);
+    const yMax = this.toFiniteNumber(face.box.yMax);
+    const w = width ?? (x !== null && xMax !== null ? xMax - x : null);
+    const h = height ?? (y !== null && yMax !== null ? yMax - y : null);
+
+    if (x !== null && y !== null && w !== null && h !== null && w > 0 && h > 0) {
+      return this.denormalizeIfNeeded({ x, y, w, h }, frameSize);
+    }
+
+    const keypoints = Array.isArray(face.keypoints) ? face.keypoints : [];
+    const keypointXs = keypoints
+      .map((kp) => this.toFiniteNumber((kp as { x?: unknown }).x))
+      .filter((value): value is number => value !== null);
+    const keypointYs = keypoints
+      .map((kp) => this.toFiniteNumber((kp as { y?: unknown }).y))
+      .filter((value): value is number => value !== null);
+
+    if (keypointXs.length === 0 || keypointYs.length === 0) {
+      return null;
+    }
+
+    const minX = Math.min(...keypointXs);
+    const maxX = Math.max(...keypointXs);
+    const minY = Math.min(...keypointYs);
+    const maxY = Math.max(...keypointYs);
+    const keypointBox = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    if (keypointBox.w <= 0 || keypointBox.h <= 0) {
+      return null;
+    }
+
+    return this.denormalizeIfNeeded(keypointBox, frameSize);
+  }
+
+  private denormalizeIfNeeded(box: FaceBox, frameSize: FrameSize): FaceBox {
+    const isNormalized =
+      box.x >= 0 &&
+      box.y >= 0 &&
+      box.w > 0 &&
+      box.h > 0 &&
+      box.x <= 1 &&
+      box.y <= 1 &&
+      box.w <= 1 &&
+      box.h <= 1;
+
+    if (!isNormalized) {
+      return box;
+    }
+
+    return {
+      x: box.x * frameSize.videoWidth,
+      y: box.y * frameSize.videoHeight,
+      w: box.w * frameSize.videoWidth,
+      h: box.h * frameSize.videoHeight,
     };
   }
 
@@ -202,5 +296,36 @@ export class TfjsFaceDetector {
     const nodeName = (frame as { nodeName?: unknown }).nodeName;
     const tagName = (frame as { tagName?: unknown }).tagName;
     return nodeName === 'VIDEO' || tagName === 'VIDEO';
+  }
+
+  private toModelInput(video: VideoLikeFrame): VideoLikeFrame | HTMLCanvasElement {
+    if (typeof document === 'undefined') {
+      return {
+        ...video,
+        width: video.videoWidth,
+        height: video.videoHeight,
+      };
+    }
+
+    if (!this.scratchCanvas) {
+      this.scratchCanvas = document.createElement('canvas');
+      this.scratchCtx = this.scratchCanvas.getContext('2d');
+    }
+    if (!this.scratchCanvas || !this.scratchCtx) {
+      return video;
+    }
+
+    if (this.scratchCanvas.width !== video.videoWidth || this.scratchCanvas.height !== video.videoHeight) {
+      this.scratchCanvas.width = video.videoWidth;
+      this.scratchCanvas.height = video.videoHeight;
+    }
+    this.scratchCtx.drawImage(
+      video as unknown as CanvasImageSource,
+      0,
+      0,
+      this.scratchCanvas.width,
+      this.scratchCanvas.height,
+    );
+    return this.scratchCanvas;
   }
 }

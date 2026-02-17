@@ -87,6 +87,10 @@ describe('TfjsFaceDetector', () => {
       present: true,
       faces: [{ bbox: { x: 10, y: 20, w: 30, h: 40 }, score: 0.92 }],
     });
+    expect(estimateFaces).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 640, height: 480 }),
+      { flipHorizontal: false },
+    );
   });
 
   it('applies score threshold filtering', async () => {
@@ -111,6 +115,53 @@ describe('TfjsFaceDetector', () => {
     expect(result).toEqual({
       present: true,
       faces: [{ bbox: { x: 5, y: 6, w: 7, h: 8 }, score: 0.9 }],
+    });
+  });
+
+  it('derives width/height from xMax/yMax and denormalizes bbox values when needed', async () => {
+    const estimateFaces = vi.fn().mockResolvedValue([
+      {
+        box: { xMin: 0.1, yMin: 0.2, xMax: 0.4, yMax: 0.6 },
+        keypoints: [],
+        score: [0.8],
+      },
+    ]);
+    const dispose = vi.fn();
+    createDetectorMock.mockResolvedValue({ estimateFaces, dispose });
+
+    const detector = new TfjsFaceDetector();
+    const result = await detector.detect(createVideoFrame({ videoWidth: 1000, videoHeight: 500 }));
+
+    expect(result.present).toBe(true);
+    expect(result.faces).toHaveLength(1);
+    expect(result.faces[0]?.score).toBe(0.8);
+    expect(result.faces[0]?.bbox.x).toBeCloseTo(100);
+    expect(result.faces[0]?.bbox.y).toBeCloseTo(100);
+    expect(result.faces[0]?.bbox.w).toBeCloseTo(300);
+    expect(result.faces[0]?.bbox.h).toBeCloseTo(200);
+  });
+
+  it('falls back to keypoints bbox when model box is zeroed', async () => {
+    const estimateFaces = vi.fn().mockResolvedValue([
+      {
+        box: { xMin: 0, yMin: 0, width: 0, height: 0, xMax: 0, yMax: 0 },
+        keypoints: [
+          { x: 100, y: 120 },
+          { x: 220, y: 120 },
+          { x: 120, y: 240 },
+        ],
+        score: undefined,
+      },
+    ]);
+    const dispose = vi.fn();
+    createDetectorMock.mockResolvedValue({ estimateFaces, dispose });
+
+    const detector = new TfjsFaceDetector();
+    const result = await detector.detect(createVideoFrame());
+
+    expect(result).toEqual({
+      present: true,
+      faces: [{ bbox: { x: 100, y: 120, w: 120, h: 120 } }],
     });
   });
 });

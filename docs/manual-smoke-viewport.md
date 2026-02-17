@@ -9,15 +9,19 @@
   - Click `Start`.
   - Video stream appears.
   - Canvas overlay shows drawn video-region rectangle, corner markers, and metrics text.
+- Fake overlay draws in video coordinates:
+  - Enable `Fake overlay`.
+  - A face rectangle and points appear on top of the video.
+  - Landmarks and hand keypoints are visible and stable.
 - Resize keeps alignment:
   - Resize browser width/height.
-  - Overlay rectangle and markers stay aligned with the visible video content.
+  - Overlay rectangle/markers and fake overlay points stay aligned with the visible video content.
 - Mirror toggle keeps alignment:
   - Toggle `MirrorX` on and off.
   - Video flips horizontally.
-  - Overlay diagnostics remain aligned with the mirrored/unmirrored display.
+  - Overlay diagnostics and fake overlay flip and remain aligned with the mirrored/unmirrored display.
 - Retina / high-DPR crispness:
-  - On a high-DPR display, diagnostics should stay sharp (not blurry) and aligned.
+  - On a high-DPR display, diagnostics and fake overlay points should stay sharp (not blurry) and aligned.
 - Optional mobile orientation:
   - On mobile, rotate orientation.
   - Overlay remains aligned after layout settles.

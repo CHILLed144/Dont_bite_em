@@ -2,6 +2,7 @@ import {
   CameraService,
   type CameraServiceError,
 } from '../../services/cameraService';
+import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 
@@ -88,6 +89,9 @@ function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics):
 
 export function mountViewportDebug(root: HTMLElement): () => void {
   const camera = new CameraService();
+  let latestMetrics: ViewportMetrics | null = null;
+  let overlayRenderer: OverlayRenderer | null = null;
+  let rafId: number | null = null;
 
   const title = document.createElement('h1');
   title.textContent = 'ViewportDebug';
@@ -110,7 +114,14 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   mirrorInput.checked = false;
   mirrorLabel.append(mirrorInput, document.createTextNode(' MirrorX'));
 
-  controls.append(startButton, stopButton, mirrorLabel);
+  const fakeOverlayLabel = document.createElement('label');
+  fakeOverlayLabel.className = 'vp-toggle';
+  const fakeOverlayInput = document.createElement('input');
+  fakeOverlayInput.type = 'checkbox';
+  fakeOverlayInput.checked = false;
+  fakeOverlayLabel.append(fakeOverlayInput, document.createTextNode(' Fake overlay'));
+
+  controls.append(startButton, stopButton, mirrorLabel, fakeOverlayLabel);
 
   const stateLine = document.createElement('p');
   const stateValue = document.createElement('span');
@@ -156,19 +167,111 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     startButton.disabled = state === 'requesting';
   };
 
+  const stopFakeOverlayLoop = (): void => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const drawFakeOverlayFrame = (): void => {
+    const metrics = latestMetrics;
+    if (!metrics) {
+      return;
+    }
+
+    drawDiagnostics(canvas, metrics);
+
+    if (!overlayRenderer) {
+      return;
+    }
+
+    const faceX = 0.2 * metrics.videoW;
+    const faceY = 0.2 * metrics.videoH;
+    const faceW = 0.4 * metrics.videoW;
+    const faceH = 0.4 * metrics.videoH;
+
+    const landmarks = [
+      { x: faceX, y: faceY, name: 'tl' },
+      { x: faceX + faceW, y: faceY, name: 'tr' },
+      { x: faceX, y: faceY + faceH, name: 'bl' },
+      { x: faceX + faceW, y: faceY + faceH, name: 'br' },
+      { x: faceX + faceW / 2, y: faceY + faceH / 2, name: 'c' },
+    ];
+
+    const hands = [
+      {
+        keypoints: [
+          { x: faceX + faceW * 0.75, y: faceY + faceH * 0.15 },
+          { x: faceX + faceW * 0.85, y: faceY + faceH * 0.25 },
+          { x: faceX + faceW * 0.95, y: faceY + faceH * 0.35 },
+          { x: faceX + faceW * 0.8, y: faceY + faceH * 0.45 },
+          { x: faceX + faceW * 0.9, y: faceY + faceH * 0.55 },
+        ],
+      },
+    ];
+
+    overlayRenderer.drawFaces(
+      [{ bbox: { x: faceX, y: faceY, w: faceW, h: faceH }, score: 0.98, landmarks }],
+      { showScores: true, showLandmarkNames: true },
+    );
+    overlayRenderer.drawHands(hands);
+  };
+
+  const runFakeOverlayLoop = (): void => {
+    if (!fakeOverlayInput.checked) {
+      return;
+    }
+
+    drawFakeOverlayFrame();
+    rafId = requestAnimationFrame(runFakeOverlayLoop);
+  };
+
+  const maybeStartFakeOverlayLoop = (): void => {
+    stopFakeOverlayLoop();
+    if (fakeOverlayInput.checked) {
+      runFakeOverlayLoop();
+    }
+  };
+
   const renderFromMetrics = (metrics: ViewportMetrics | null): void => {
+    latestMetrics = metrics;
+
     if (!metrics) {
       metricsLine.textContent = 'Metrics: waiting for video metadata';
       const ctx = canvas.getContext('2d');
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      overlayRenderer = null;
+      stopFakeOverlayLoop();
       return;
+    }
+
+    const transform = createViewportTransform({
+      videoW: metrics.videoW,
+      videoH: metrics.videoH,
+      canvasW: metrics.canvasW,
+      canvasH: metrics.canvasH,
+      opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
+    });
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      if (overlayRenderer) {
+        overlayRenderer.setTransform(transform);
+      } else {
+        overlayRenderer = new OverlayRenderer(ctx, transform);
+      }
     }
 
     metricsLine.textContent =
       `Metrics: video=${metrics.videoW}x${metrics.videoH}, css=${Math.round(metrics.canvasCssW)}x${Math.round(metrics.canvasCssH)}, ` +
       `backing=${metrics.canvasW}x${metrics.canvasH}, dpr=${metrics.dpr.toFixed(2)}, mirrorX=${String(metrics.mirrorX)}`;
 
-    drawDiagnostics(canvas, metrics);
+    if (!fakeOverlayInput.checked) {
+      drawDiagnostics(canvas, metrics);
+      return;
+    }
+
+    maybeStartFakeOverlayLoop();
   };
 
   const unsubscribeState = camera.onStateChange((state) => {
@@ -209,7 +312,18 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     applyMirrorMode();
   };
 
+  const handleFakeOverlayChange = (): void => {
+    if (fakeOverlayInput.checked) {
+      maybeStartFakeOverlayLoop();
+      return;
+    }
+
+    stopFakeOverlayLoop();
+    renderFromMetrics(viewportManager.getMetrics());
+  };
+
   const handlePageHide = (): void => {
+    stopFakeOverlayLoop();
     camera.stop();
     camera.detachVideoElement();
     viewportManager.stop();
@@ -218,6 +332,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   startButton.addEventListener('click', handleStartClick);
   stopButton.addEventListener('click', handleStopClick);
   mirrorInput.addEventListener('change', handleMirrorChange);
+  fakeOverlayInput.addEventListener('change', handleFakeOverlayChange);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
@@ -228,12 +343,14 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     startButton.removeEventListener('click', handleStartClick);
     stopButton.removeEventListener('click', handleStopClick);
     mirrorInput.removeEventListener('change', handleMirrorChange);
+    fakeOverlayInput.removeEventListener('change', handleFakeOverlayChange);
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();
     unsubscribeError();
     unsubscribeMetrics();
 
+    stopFakeOverlayLoop();
     viewportManager.stop();
     camera.stop();
     camera.detachVideoElement();

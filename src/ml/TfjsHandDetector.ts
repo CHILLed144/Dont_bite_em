@@ -84,7 +84,7 @@ export class TfjsHandDetector {
       throw new Error('TfjsHandDetector failed to initialize the hand model.');
     }
 
-    const rawHands = await model.estimateHands(video, {
+    const rawHands = await model.estimateHands(video as never, {
       flipHorizontal: false,
       staticImageMode: false,
     });

@@ -10,13 +10,13 @@ import {
   type FaceDetector,
   type HandDetector,
   type InferenceControllerLatest,
-  type InferenceSchedulerLike,
   type VideoFrameSource,
 } from '../../runtime/InferenceController';
 import { InferenceScheduler } from '../../runtime/inferenceScheduler';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 import { createFakeOverlayController } from './fakeOverlayController';
 import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
+import { TfjsHandDetector } from '../../ml/TfjsHandDetector';
 import type {
   FaceDetection,
   FaceDetectionResult,
@@ -32,39 +32,27 @@ class NoopHandDetector implements HandDetector {
   }
 }
 
-class FaceOnlyScheduler implements InferenceSchedulerLike {
-  private readonly faceScheduler: InferenceScheduler;
+class FallbackHandDetector implements HandDetector {
+  private failed = false;
+  private readonly fallback = new NoopHandDetector();
 
-  constructor(args: { faceFps: number; faceGraceMs: number }) {
-    this.faceScheduler = new InferenceScheduler({
-      faceFps: args.faceFps,
-      handFps: 1,
-      faceGraceMs: args.faceGraceMs,
-    });
-  }
+  constructor(
+    private readonly delegate: HandDetector,
+    private readonly onDetectFailure: (error: unknown) => void,
+  ) {}
 
-  shouldRunFace(nowMs: number): boolean {
-    return this.faceScheduler.shouldRunFace(nowMs);
-  }
+  async detect(frame: VideoFrameSource): Promise<HandDetectionResult> {
+    if (this.failed) {
+      return this.fallback.detect(frame);
+    }
 
-  shouldRunHand(_nowMs: number): boolean {
-    return false;
-  }
-
-  markFaceRun(nowMs: number): void {
-    this.faceScheduler.markFaceRun(nowMs);
-  }
-
-  markHandRun(_nowMs: number): void {
-    // No-op: hands are intentionally disabled in face-only mode.
-  }
-
-  noteFaceObservation(nowMs: number, detected: boolean): void {
-    this.faceScheduler.noteFaceObservation(nowMs, detected);
-  }
-
-  isFacePresent(): boolean {
-    return this.faceScheduler.isFacePresent();
+    try {
+      return await this.delegate.detect(frame);
+    } catch (error) {
+      this.failed = true;
+      this.onDetectFailure(error);
+      throw error;
+    }
   }
 }
 
@@ -301,6 +289,13 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   simulateFaceInput.checked = false;
   simulateFaceLabel.append(simulateFaceInput, document.createTextNode(' Simulate face present'));
 
+  const handTfjsLabel = document.createElement('label');
+  handTfjsLabel.className = 'vp-toggle';
+  const handTfjsInput = document.createElement('input');
+  handTfjsInput.type = 'checkbox';
+  handTfjsInput.checked = false;
+  handTfjsLabel.append(handTfjsInput, document.createTextNode(' Hand detector: TFJS'));
+
   controls.append(
     startButton,
     stopButton,
@@ -309,6 +304,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     inferenceLabel,
     modeLabel,
     simulateFaceLabel,
+    handTfjsLabel,
   );
 
   const stateLine = document.createElement('p');
@@ -366,13 +362,16 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   let inferenceInFlight = false;
   let inferenceLoopGeneration = 0;
   let inferenceRenderer: OverlayRenderer | null = null;
-  let inferenceScheduler: { isFacePresent: () => boolean } | null = null;
+  let inferenceScheduler: InferenceScheduler | null = null;
   let inferenceController: ReturnType<typeof createInferenceController> | null = null;
   let fakeFaceDetector: FakeFaceDetector | null = null;
   let fakeHandDetector: FakeHandDetector | null = null;
   let tfjsFaceDetector: TfjsFaceDetector | null = null;
+  let tfjsHandDetector: TfjsHandDetector | null = null;
   let faceRuns = 0;
+  let handRuns = 0;
   let lastFaceRanAtMs: number | null = null;
+  let lastHandRanAtMs: number | null = null;
 
   const syncControlsForState = (): void => {
     const state = camera.getState();
@@ -385,19 +384,25 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   const updateModeControls = (): void => {
     const isFake = getCurrentMode() === 'fake';
     simulateFaceLabel.hidden = !isFake;
+    handTfjsLabel.hidden = isFake;
   };
 
   const updateInferenceReadout = (latest?: InferenceControllerLatest): void => {
     const mode = getCurrentMode();
     const enabled = inferenceInput.checked ? 'on' : 'off';
+    const handTfjsEnabled = handTfjsInput.checked ? 'on' : 'off';
     const facePresent = inferenceScheduler?.isFacePresent() ?? false;
     const faceLatency = latest?.face?.latencyMs;
+    const handLatency = latest?.hand?.latencyMs;
 
     inferenceLine.textContent =
       `Inference: ${enabled} | mode=${mode} ` +
       `faceRuns=${faceRuns} ` +
+      `handRuns=${handRuns} ` +
+      `handTfjs=${handTfjsEnabled} ` +
       `facePresent=${String(facePresent)} ` +
-      `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'}`;
+      `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'} ` +
+      `lastHandLatencyMs=${typeof handLatency === 'number' ? handLatency.toFixed(1) : 'n/a'}`;
   };
 
   const stopInferenceLoop = (opts?: { disposeTfjs?: boolean }): void => {
@@ -416,9 +421,13 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     if (disposeTfjs) {
       tfjsFaceDetector?.dispose();
       tfjsFaceDetector = null;
+      tfjsHandDetector?.dispose();
+      tfjsHandDetector = null;
     }
     faceRuns = 0;
+    handRuns = 0;
     lastFaceRanAtMs = null;
+    lastHandRanAtMs = null;
     if (ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
@@ -446,8 +455,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     }
 
     const faces: FaceDetection[] = latest.face?.faces ?? [];
-    const isFakeMode = getCurrentMode() === 'fake';
-    const hands: HandDetection[] = isFakeMode ? (latest.hand?.hands ?? []) : [];
+    const hands: HandDetection[] = latest.hand?.hands ?? [];
 
     ctx.save();
     ctx.strokeStyle = '#ff3b30';
@@ -460,7 +468,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     ctx.fillStyle = '#ffffff';
     inferenceRenderer.drawStats({
       faceMs: latest.face?.latencyMs,
-      ...(isFakeMode ? { handMs: latest.hand?.latencyMs } : {}),
+      handMs: latest.hand?.latencyMs,
     });
     ctx.restore();
 
@@ -470,7 +478,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     const lines = [
       `mode: ${getCurrentMode()}`,
       `faceRuns: ${faceRuns}`,
+      `handRuns: ${handRuns}`,
       `lastFaceLatencyMs: ${typeof latest.face?.latencyMs === 'number' ? latest.face.latencyMs.toFixed(1) : 'n/a'}`,
+      `lastHandLatencyMs: ${typeof latest.hand?.latencyMs === 'number' ? latest.hand.latencyMs.toFixed(1) : 'n/a'}`,
       `facePresent: ${String(inferenceScheduler?.isFacePresent() ?? false)}`,
     ];
     const lineH = 16 * metrics.dpr;
@@ -522,9 +532,30 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       }
 
       tfjsFaceDetector = tfjsDetector;
-      inferenceScheduler = new FaceOnlyScheduler({ faceFps: 12, faceGraceMs: 500 });
+      inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
       faceDetector = tfjsDetector;
-      handDetector = new NoopHandDetector();
+      if (!handTfjsInput.checked) {
+        handDetector = new NoopHandDetector();
+      } else {
+        const tfjsHand = new TfjsHandDetector({ runtime: 'tfjs', maxHands: 2, modelType: 'full' });
+        try {
+          await tfjsHand.load();
+          tfjsHandDetector = tfjsHand;
+          handDetector = new FallbackHandDetector(tfjsHand, () => {
+            tfjsHand.dispose();
+            if (tfjsHandDetector === tfjsHand) {
+              tfjsHandDetector = null;
+            }
+            handTfjsInput.checked = false;
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          errorLine.textContent =
+            `Error: TFJS hand load failed (${message}). Falling back to no-op hand detector.`;
+          handTfjsInput.checked = false;
+          handDetector = new NoopHandDetector();
+        }
+      }
       fakeFaceDetector = null;
       fakeHandDetector = null;
     } else {
@@ -540,6 +571,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       faceDetector = fakeFaceDetector;
       handDetector = fakeHandDetector;
       tfjsFaceDetector = null;
+      tfjsHandDetector = null;
     }
     inferenceController = createInferenceController({
       scheduler: inferenceScheduler,
@@ -549,7 +581,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
     fakeOverlayController.setEnabled(false);
     faceRuns = 0;
+    handRuns = 0;
     lastFaceRanAtMs = null;
+    lastHandRanAtMs = null;
 
     const runFrame = (): void => {
       if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
@@ -586,6 +620,10 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           if (typeof latest.face?.ranAtMs === 'number' && latest.face.ranAtMs !== lastFaceRanAtMs) {
             lastFaceRanAtMs = latest.face.ranAtMs;
             faceRuns += 1;
+          }
+          if (typeof latest.hand?.ranAtMs === 'number' && latest.hand.ranAtMs !== lastHandRanAtMs) {
+            lastHandRanAtMs = latest.hand.ranAtMs;
+            handRuns += 1;
           }
           const lastError = latest.errors[latest.errors.length - 1];
           if (lastError) {
@@ -714,6 +752,19 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     updateInferenceReadout(latest);
   };
 
+  const handleHandTfjsChange = async (): Promise<void> => {
+    const latest = inferenceController?.getLatest();
+    updateInferenceReadout(latest);
+
+    if (!inferenceInput.checked) {
+      return;
+    }
+
+    stopInferenceLoop();
+    errorLine.textContent = 'Error: none';
+    await startInferenceLoop();
+  };
+
   const handlePageHide = (): void => {
     stopInferenceLoop();
     fakeOverlayController.dispose();
@@ -729,6 +780,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   inferenceInput.addEventListener('change', handleInferenceChange);
   modeSelect.addEventListener('change', handleModeChange);
   simulateFaceInput.addEventListener('change', handleSimulateFaceChange);
+  handTfjsInput.addEventListener('change', handleHandTfjsChange);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
@@ -745,6 +797,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     inferenceInput.removeEventListener('change', handleInferenceChange);
     modeSelect.removeEventListener('change', handleModeChange);
     simulateFaceInput.removeEventListener('change', handleSimulateFaceChange);
+    handTfjsInput.removeEventListener('change', handleHandTfjsChange);
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();

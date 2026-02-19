@@ -120,6 +120,28 @@ function createFrameStub(): VideoFrameSource {
 }
 
 describe('createInferenceController', () => {
+  it('uses no-op hand detector output when hand task is disabled by toggle wiring', async () => {
+    const scheduler = createFakeScheduler({ allowFace: true, allowHand: true });
+    const faceDetector = createFaceDetector({ present: true });
+    const realHandDetector = createHandDetector({ hands: [{ keypoints: [{ x: 9, y: 9 }] }] });
+    const noopHandDetector: HandDetector = {
+      async detect(_frame: VideoFrameSource): Promise<{ hands: HandDetection[] }> {
+        return { hands: [] };
+      },
+    };
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector: noopHandDetector,
+    });
+
+    await controller.tick(25, createFrameStub());
+
+    expect(realHandDetector.calls).toBe(0);
+    expect(controller.getLatest().hand?.hands).toEqual([]);
+  });
+
   it('runs detectors only when scheduler allows', async () => {
     const scheduler = createFakeScheduler({ allowFace: true, allowHand: false });
     const faceDetector = createFaceDetector({ present: true });
@@ -184,6 +206,25 @@ describe('createInferenceController', () => {
 
     await controllerWithAbsentFace.tick(300, createFrameStub());
     expect(handDetector.calls).toBe(3);
+  });
+
+  it('runs hand at lower cadence than face when face remains present', async () => {
+    const scheduler = new InferenceScheduler({ faceFps: 20, handFps: 5, faceGraceMs: 200 });
+    const faceDetector = createFaceDetector({ present: true });
+    const handDetector = createHandDetector({ hands: [{ keypoints: [{ x: 1, y: 2 }] }] });
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+      getTimeMs: () => 0,
+    });
+
+    for (const nowMs of [0, 50, 100, 150, 200, 250, 300]) {
+      await controller.tick(nowMs, createFrameStub());
+    }
+
+    expect(faceDetector.calls).toBe(7);
+    expect(handDetector.calls).toBe(2);
   });
 
   it('stores latest results with ranAtMs and measured latency', async () => {

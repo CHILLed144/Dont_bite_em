@@ -45,6 +45,14 @@
   - Face boxes and keypoints (including mouth point when available) appear and align with the visible face.
   - Resize the viewport and toggle `MirrorX`; boxes and keypoints remain aligned.
   - `faceRuns` roughly follows scheduler face FPS and UI remains responsive.
+- TFJS hand mode in ViewportDebug:
+  - Start camera, set `Mode` to `TFJS Face`, and enable `Inference`.
+  - Toggle `Hand detector: TFJS` on.
+  - Show a hand in frame; hand keypoints should appear and align with the visible hand.
+  - Confirm UI remains responsive and performance is acceptable while face + hand are active.
+  - Turn away or hide the face; after the face grace window, `handRuns` should stop increasing.
+  - Toggle `Hand detector: TFJS` on/off repeatedly while inference is running.
+  - Confirm there are no duplicate inference loops, no stuck camera, and no persistent overlay artifacts.
 
 ## Cleanup
 - Click `Stop` and confirm stream stops.

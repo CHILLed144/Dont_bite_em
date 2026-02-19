@@ -8,8 +8,6 @@ export type InferenceSchedulerConfig = {
 };
 
 type InferenceTaskId = 'face' | 'hand';
-const FACE_TASK_ID: InferenceTaskId = 'face';
-const HAND_TASK_ID: InferenceTaskId = 'hand';
 
 /**
  * Thin composition for runtime inference cadence + face-presence gating.
@@ -22,8 +20,8 @@ export class InferenceScheduler {
 
   constructor(config: InferenceSchedulerConfig) {
     this.rateLimiters = {
-      [FACE_TASK_ID]: new RateLimiter(config.faceFps),
-      [HAND_TASK_ID]: new RateLimiter(config.handFps),
+      face: new RateLimiter(config.faceFps),
+      hand: new RateLimiter(config.handFps),
     };
     this.facePresenceGate = new PresenceGate(config.faceGraceMs);
   }
@@ -33,11 +31,11 @@ export class InferenceScheduler {
   }
 
   shouldRunFace(nowMs: number): boolean {
-    return this.shouldRunTask(FACE_TASK_ID, nowMs);
+    return this.shouldRunTask('face', nowMs);
   }
 
   markFaceRun(nowMs: number): void {
-    this.markTaskRun(FACE_TASK_ID, nowMs);
+    this.markTaskRun('face', nowMs);
   }
 
   shouldRunHand(nowMs: number): boolean {
@@ -45,11 +43,11 @@ export class InferenceScheduler {
       return false;
     }
 
-    return this.shouldRunTask(HAND_TASK_ID, nowMs);
+    return this.shouldRunTask('hand', nowMs);
   }
 
   markHandRun(nowMs: number): void {
-    this.markTaskRun(HAND_TASK_ID, nowMs);
+    this.markTaskRun('hand', nowMs);
   }
 
   isFacePresent(): boolean {

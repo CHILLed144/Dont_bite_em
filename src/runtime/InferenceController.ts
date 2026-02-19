@@ -1,8 +1,7 @@
 import type {
-  FaceDetection,
   FaceDetectionResult,
-  HandDetection,
   HandDetectionResult,
+  InferenceSnapshot,
   VideoFrameSource,
 } from '../contracts';
 export type { VideoFrameSource } from '../contracts';
@@ -23,11 +22,7 @@ export interface InferenceSchedulerLike {
   noteFaceObservation(nowMs: number, detected: boolean): void;
 }
 
-export type InferenceControllerLatest = {
-  face?: { present: boolean; data?: FaceDetection[]; ranAtMs: number; latencyMs: number };
-  hand?: { data?: HandDetection[]; ranAtMs: number; latencyMs: number };
-  errors: Array<{ kind: 'face' | 'hand'; atMs: number; message: string }>;
-};
+export type InferenceControllerLatest = InferenceSnapshot;
 
 type InferenceControllerDeps = {
   scheduler: InferenceSchedulerLike;
@@ -74,6 +69,7 @@ export function createInferenceController(deps: InferenceControllerDeps) {
         scheduler.markFaceRun(nowMs);
         latest.face = {
           present: faceResult.present,
+          faces: faceResult.faces,
           data: faceResult.faces,
           ranAtMs: nowMs,
           latencyMs: completedAtMs - startedAtMs,
@@ -94,6 +90,7 @@ export function createInferenceController(deps: InferenceControllerDeps) {
         const completedAtMs = getTimeMs();
         scheduler.markHandRun(nowMs);
         latest.hand = {
+          hands: handResult.hands,
           data: handResult.hands,
           ranAtMs: nowMs,
           latencyMs: completedAtMs - startedAtMs,

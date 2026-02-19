@@ -213,11 +213,13 @@ describe('createInferenceController', () => {
     const latest = controller.getLatest();
     expect(latest.face).toEqual({
       present: true,
+      faces: [{ bbox: { x: 10, y: 20, w: 30, h: 40 } }],
       data: [{ bbox: { x: 10, y: 20, w: 30, h: 40 } }],
       ranAtMs: 200,
       latencyMs: 7,
     });
     expect(latest.hand).toEqual({
+      hands: [{ keypoints: [{ x: 3, y: 4 }] }],
       data: [{ keypoints: [{ x: 3, y: 4 }] }],
       ranAtMs: 200,
       latencyMs: 11,

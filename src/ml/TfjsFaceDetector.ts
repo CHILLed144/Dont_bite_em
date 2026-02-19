@@ -13,6 +13,7 @@ import type {
   FaceDetection,
   FaceDetectionResult,
 } from '../contracts/detections';
+import { createDebugLogger } from '../runtime/debugLogger';
 
 export type TfjsFaceDetectorConfig = {
   maxFaces?: number;
@@ -39,6 +40,7 @@ const DEFAULT_CONFIG: Required<Pick<TfjsFaceDetectorConfig, 'maxFaces' | 'scoreT
   runtime: 'tfjs',
   modelType: 'short',
 };
+const logger = createDebugLogger('TfjsFaceDetector');
 
 export class TfjsFaceDetector {
   private config: TfjsFaceDetectorConfig;
@@ -108,7 +110,7 @@ export class TfjsFaceDetector {
       const firstMapped = faces[0];
       const rawScore = firstRaw ? this.extractScore(firstRaw) : undefined;
       // Temporary debugging signal for TFJS->canonical mapping path in live camera runs.
-      console.debug('[TfjsFaceDetector]', {
+      logger.debug({
         frame: this.debugFrameCount,
         rawFaces: rawFaces.length,
         mappedFaces: faces.length,

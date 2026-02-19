@@ -1,5 +1,6 @@
 import './styles.css';
-import { mountViewportDebug } from './features/viewportDebug/ViewportDebug';
+import { mountDebugRoute } from './app/routes/debugRoute';
+import { mountDemoRoute } from './app/routes/demoRoute';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 
@@ -34,20 +35,6 @@ content.className = 'app-content';
 shell.append(nav, content);
 app.replaceChildren(shell);
 
-function mountDemo(root: HTMLElement): () => void {
-  const title = document.createElement('h1');
-  title.textContent = 'Demo';
-
-  const blurb = document.createElement('p');
-  blurb.textContent = 'Deliverable experience route. Debug tools are available in the Debug tab.';
-
-  root.replaceChildren(title, blurb);
-
-  return () => {
-    root.replaceChildren();
-  };
-}
-
 function applyTabState(route: AppRoute): void {
   demoTab.classList.toggle('is-active', route === 'demo');
   debugTab.classList.toggle('is-active', route === 'debug');
@@ -55,7 +42,7 @@ function applyTabState(route: AppRoute): void {
 
 function mountRoute(route: AppRoute): void {
   cleanupActiveRoute?.();
-  cleanupActiveRoute = route === 'demo' ? mountDemo(content) : mountViewportDebug(content);
+  cleanupActiveRoute = route === 'demo' ? mountDemoRoute(content) : mountDebugRoute(content);
   activeRoute = route;
   applyTabState(route);
 }

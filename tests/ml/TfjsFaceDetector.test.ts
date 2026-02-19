@@ -16,14 +16,15 @@ vi.mock('@tensorflow-models/face-detection', async () => {
 });
 
 import { SupportedModels } from '@tensorflow-models/face-detection';
+import type { VideoFrameSource } from '../../src/contracts';
 import { TfjsFaceDetector } from '../../src/ml/TfjsFaceDetector';
 
-function createVideoFrame(args?: { videoWidth?: number; videoHeight?: number }): unknown {
+function createVideoFrame(args?: { videoWidth?: number; videoHeight?: number }): VideoFrameSource {
   return {
     nodeName: 'VIDEO',
     videoWidth: args?.videoWidth ?? 640,
     videoHeight: args?.videoHeight ?? 480,
-  };
+  } as unknown as VideoFrameSource;
 }
 
 describe('TfjsFaceDetector', () => {
@@ -51,7 +52,8 @@ describe('TfjsFaceDetector', () => {
   it('detect rejects invalid frame input type', async () => {
     const detector = new TfjsFaceDetector();
 
-    await expect(detector.detect({ videoWidth: 640, videoHeight: 480 })).rejects.toThrow(
+    const invalidFrame = { videoWidth: 640, videoHeight: 480 } as unknown as VideoFrameSource;
+    await expect(detector.detect(invalidFrame)).rejects.toThrow(
       'expects an HTMLVideoElement-compatible video frame',
     );
   });

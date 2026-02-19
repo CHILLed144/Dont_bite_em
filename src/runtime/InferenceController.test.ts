@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FaceDetection, HandDetection } from '../contracts/detections';
+import type { FaceDetection, HandDetection, VideoFrameSource } from '../contracts';
 import {
   type FaceDetector,
   type HandDetector,
@@ -67,7 +67,7 @@ function createFaceDetector(options?: {
 }): FaceDetector & { calls: number } {
   const detector = {
     calls: 0,
-    async detect(): Promise<{ present: boolean; faces: FaceDetection[] }> {
+    async detect(_frame: VideoFrameSource): Promise<{ present: boolean; faces: FaceDetection[] }> {
       detector.calls += 1;
       options?.onCall?.();
       if (options?.getClock && options.advanceTimeMs) {
@@ -95,7 +95,7 @@ function createHandDetector(options?: {
 }): HandDetector & { calls: number } {
   const detector = {
     calls: 0,
-    async detect(): Promise<{ hands: HandDetection[] }> {
+    async detect(_frame: VideoFrameSource): Promise<{ hands: HandDetection[] }> {
       detector.calls += 1;
       options?.onCall?.();
       if (options?.getClock && options.advanceTimeMs) {
@@ -111,6 +111,14 @@ function createHandDetector(options?: {
   return detector;
 }
 
+function createFrameStub(): VideoFrameSource {
+  return {
+    nodeName: 'VIDEO',
+    videoWidth: 640,
+    videoHeight: 480,
+  } as unknown as VideoFrameSource;
+}
+
 describe('createInferenceController', () => {
   it('runs detectors only when scheduler allows', async () => {
     const scheduler = createFakeScheduler({ allowFace: true, allowHand: false });
@@ -123,7 +131,7 @@ describe('createInferenceController', () => {
       handDetector,
     });
 
-    await controller.tick(100, 'frame-a');
+    await controller.tick(100, createFrameStub());
 
     expect(faceDetector.calls).toBe(1);
     expect(handDetector.calls).toBe(0);
@@ -133,7 +141,7 @@ describe('createInferenceController', () => {
     scheduler.allowFace = false;
     scheduler.allowHand = true;
 
-    await controller.tick(200, 'frame-b');
+    await controller.tick(200, createFrameStub());
 
     expect(faceDetector.calls).toBe(1);
     expect(handDetector.calls).toBe(1);
@@ -153,10 +161,10 @@ describe('createInferenceController', () => {
       getTimeMs: () => 0,
     });
 
-    await controller.tick(0, 'frame-0');
+    await controller.tick(0, createFrameStub());
     expect(handDetector.calls).toBe(0);
 
-    await controller.tick(50, 'frame-1');
+    await controller.tick(50, createFrameStub());
     expect(handDetector.calls).toBe(1);
 
     const absentFaceDetector = createFaceDetector({ present: false });
@@ -167,14 +175,14 @@ describe('createInferenceController', () => {
       getTimeMs: () => 0,
     });
 
-    await controllerWithAbsentFace.tick(100, 'frame-2');
-    await controllerWithAbsentFace.tick(130, 'frame-3');
+    await controllerWithAbsentFace.tick(100, createFrameStub());
+    await controllerWithAbsentFace.tick(130, createFrameStub());
     expect(handDetector.calls).toBe(2);
 
-    await controllerWithAbsentFace.tick(260, 'frame-4');
+    await controllerWithAbsentFace.tick(260, createFrameStub());
     expect(handDetector.calls).toBe(3);
 
-    await controllerWithAbsentFace.tick(300, 'frame-5');
+    await controllerWithAbsentFace.tick(300, createFrameStub());
     expect(handDetector.calls).toBe(3);
   });
 
@@ -200,7 +208,7 @@ describe('createInferenceController', () => {
       getTimeMs: () => clock.now,
     });
 
-    await controller.tick(200, 'frame-a');
+    await controller.tick(200, createFrameStub());
 
     const latest = controller.getLatest();
     expect(latest.face).toEqual({
@@ -227,7 +235,7 @@ describe('createInferenceController', () => {
       handDetector,
     });
 
-    await controller.tick(300, 'frame-x');
+    await controller.tick(300, createFrameStub());
 
     const latest = controller.getLatest();
     expect(latest.errors).toEqual([
@@ -274,7 +282,7 @@ describe('createInferenceController', () => {
       handDetector,
     });
 
-    await controller.tick(400, 'frame-y');
+    await controller.tick(400, createFrameStub());
 
     expect(events).toEqual(['check-face', 'check-hand', 'run-face', 'note-face', 'mark-face']);
     expect(handDetector.calls).toBe(0);

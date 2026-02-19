@@ -12,7 +12,8 @@ import type {
   BBoxVideoPx,
   FaceDetection,
   FaceDetectionResult,
-} from '../contracts/detections';
+  VideoFrameSource,
+} from '../contracts';
 import { createDebugLogger } from '../runtime/debugLogger';
 
 export type TfjsFaceDetectorConfig = {
@@ -81,7 +82,7 @@ export class TfjsFaceDetector {
     }
   }
 
-  async detect(frame: unknown): Promise<FaceDetectionResult> {
+  async detect(frame: VideoFrameSource): Promise<FaceDetectionResult> {
     const video = this.asVideoFrame(frame);
 
     if (video.videoWidth === 0 || video.videoHeight === 0) {

@@ -17,16 +17,18 @@ import { InferenceScheduler } from '../../runtime/inferenceScheduler';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 import { createFakeOverlayController } from './fakeOverlayController';
 import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
+import type {
+  FaceDetection,
+  FaceDetectionResult,
+  HandDetection,
+  HandDetectionResult,
+} from '../../contracts/detections';
 
-type FaceBox = { x: number; y: number; w: number; h: number };
-type FacePoint = { x: number; y: number; name?: string };
-type FaceOverlay = { bbox: FaceBox; score?: number; landmarks?: FacePoint[] };
-type HandOverlay = { keypoints: Array<{ x: number; y: number; name?: string }> };
 type InferenceMode = 'fake' | 'tfjs-face';
 
 class NoopHandDetector implements HandDetector {
-  async detect(_frame: VideoFrameSource): Promise<{ hands?: HandOverlay[] }> {
-    return {};
+  async detect(_frame: VideoFrameSource): Promise<HandDetectionResult> {
+    return { hands: [] };
   }
 }
 
@@ -158,17 +160,17 @@ class FakeFaceDetector implements FaceDetector {
     this.getMetrics = args.getMetrics;
   }
 
-  async detect(_frame: VideoFrameSource): Promise<{ present: boolean; faces?: FaceOverlay[] }> {
+  async detect(_frame: VideoFrameSource): Promise<FaceDetectionResult> {
     this.calls += 1;
     const present = this.getSimulatedPresent();
 
     if (!present) {
-      return { present: false };
+      return { present: false, faces: [] };
     }
 
     const metrics = this.getMetrics();
     if (!metrics) {
-      return { present: true };
+      return { present: true, faces: [] };
     }
 
     const faceX = 0.2 * metrics.videoW;
@@ -206,16 +208,16 @@ class FakeHandDetector implements HandDetector {
     this.getMetrics = args.getMetrics;
   }
 
-  async detect(_frame: VideoFrameSource): Promise<{ hands?: HandOverlay[] }> {
+  async detect(_frame: VideoFrameSource): Promise<HandDetectionResult> {
     this.calls += 1;
 
     if (!this.getSimulatedPresent()) {
-      return {};
+      return { hands: [] };
     }
 
     const metrics = this.getMetrics();
     if (!metrics) {
-      return {};
+      return { hands: [] };
     }
 
     const faceX = 0.2 * metrics.videoW;
@@ -442,13 +444,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       inferenceRenderer = new OverlayRenderer(ctx, transform);
     }
 
-    const faces: FaceOverlay[] = Array.isArray(latest.face?.data)
-      ? (latest.face.data as FaceOverlay[])
-      : [];
+    const faces: FaceDetection[] = latest.face?.data ?? [];
     const isFakeMode = getCurrentMode() === 'fake';
-    const hands: HandOverlay[] = isFakeMode && Array.isArray(latest.hand?.data)
-      ? (latest.hand.data as HandOverlay[])
-      : [];
+    const hands: HandDetection[] = isFakeMode ? (latest.hand?.data ?? []) : [];
 
     ctx.save();
     ctx.strokeStyle = '#ff3b30';

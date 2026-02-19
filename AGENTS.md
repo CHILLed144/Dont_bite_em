@@ -16,6 +16,11 @@
 ## Coordinate convention
 - Canonical detections are in source video pixel coords (before any mirror/fit). Rendering uses ViewportTransform.
 
+## Contract cohesion (required)
+- Shared domain contracts must live in `src/contracts/*` and be reused across modules.
+- Do not duplicate detection shape types (`bbox`, `keypoints`, face/hand payloads) in ML wrappers, runtime controllers, or renderers.
+- `TfjsFaceDetector`, `InferenceController`, and `OverlayRenderer` must depend on the same detection contract source of truth.
+
 ## Workflow / DoD
 - One task = one module or one bugfix. Prefer tests first for deterministic logic.
 - ML modules: contract tests + fixture tests with coarse assertions (not exact coords).
@@ -25,4 +30,3 @@
 - install: npm i
 - dev: npm run dev
 - test: npm test
-

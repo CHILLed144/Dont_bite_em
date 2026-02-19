@@ -1,13 +1,11 @@
+import type {
+  FaceDetection,
+  FaceDetectionResult,
+  HandDetection,
+  HandDetectionResult,
+} from '../contracts/detections';
+
 export type VideoFrameSource = unknown;
-
-export type FaceDetectionResult = {
-  present: boolean;
-  faces?: any;
-};
-
-export type HandDetectionResult = {
-  hands?: any;
-};
 
 export interface FaceDetector {
   detect(frame: VideoFrameSource): Promise<FaceDetectionResult>;
@@ -26,8 +24,8 @@ export interface InferenceSchedulerLike {
 }
 
 export type InferenceControllerLatest = {
-  face?: { present: boolean; data?: any; ranAtMs: number; latencyMs: number };
-  hand?: { data?: any; ranAtMs: number; latencyMs: number };
+  face?: { present: boolean; data?: FaceDetection[]; ranAtMs: number; latencyMs: number };
+  hand?: { data?: HandDetection[]; ranAtMs: number; latencyMs: number };
   errors: Array<{ kind: 'face' | 'hand'; atMs: number; message: string }>;
 };
 

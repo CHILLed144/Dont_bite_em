@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { FaceDetection, HandDetection } from '../contracts/detections';
 import {
   type FaceDetector,
   type HandDetector,
@@ -58,7 +59,7 @@ function createFakeScheduler(initial?: Partial<FakeSchedulerState>): InferenceSc
 
 function createFaceDetector(options?: {
   present?: boolean;
-  faces?: any;
+  faces?: FaceDetection[];
   throwMessage?: string;
   advanceTimeMs?: number;
   onCall?: () => void;
@@ -66,7 +67,7 @@ function createFaceDetector(options?: {
 }): FaceDetector & { calls: number } {
   const detector = {
     calls: 0,
-    async detect(): Promise<{ present: boolean; faces?: any }> {
+    async detect(): Promise<{ present: boolean; faces: FaceDetection[] }> {
       detector.calls += 1;
       options?.onCall?.();
       if (options?.getClock && options.advanceTimeMs) {
@@ -77,7 +78,7 @@ function createFaceDetector(options?: {
       }
       return {
         present: options?.present ?? false,
-        faces: options?.faces,
+        faces: options?.faces ?? [],
       };
     },
   };
@@ -86,7 +87,7 @@ function createFaceDetector(options?: {
 }
 
 function createHandDetector(options?: {
-  hands?: any;
+  hands?: HandDetection[];
   throwMessage?: string;
   advanceTimeMs?: number;
   onCall?: () => void;
@@ -94,7 +95,7 @@ function createHandDetector(options?: {
 }): HandDetector & { calls: number } {
   const detector = {
     calls: 0,
-    async detect(): Promise<{ hands?: any }> {
+    async detect(): Promise<{ hands: HandDetection[] }> {
       detector.calls += 1;
       options?.onCall?.();
       if (options?.getClock && options.advanceTimeMs) {
@@ -103,7 +104,7 @@ function createHandDetector(options?: {
       if (options?.throwMessage) {
         throw new Error(options.throwMessage);
       }
-      return { hands: options?.hands };
+      return { hands: options?.hands ?? [] };
     },
   };
 
@@ -143,7 +144,7 @@ describe('createInferenceController', () => {
   it('gates hand by face presence and grace using runtime scheduler', async () => {
     const scheduler = new InferenceScheduler({ faceFps: 20, handFps: 20, faceGraceMs: 100 });
     const faceDetector = createFaceDetector({ present: true });
-    const handDetector = createHandDetector({ hands: [{ id: 'h1' }] });
+    const handDetector = createHandDetector({ hands: [{ keypoints: [{ x: 1, y: 2 }] }] });
 
     const controller = createInferenceController({
       scheduler,
@@ -182,12 +183,12 @@ describe('createInferenceController', () => {
     const clock = { now: 1000 };
     const faceDetector = createFaceDetector({
       present: true,
-      faces: [{ id: 'f1' }],
+      faces: [{ bbox: { x: 10, y: 20, w: 30, h: 40 } }],
       advanceTimeMs: 7,
       getClock: clock,
     });
     const handDetector = createHandDetector({
-      hands: [{ id: 'h1' }],
+      hands: [{ keypoints: [{ x: 3, y: 4 }] }],
       advanceTimeMs: 11,
       getClock: clock,
     });
@@ -204,12 +205,12 @@ describe('createInferenceController', () => {
     const latest = controller.getLatest();
     expect(latest.face).toEqual({
       present: true,
-      data: [{ id: 'f1' }],
+      data: [{ bbox: { x: 10, y: 20, w: 30, h: 40 } }],
       ranAtMs: 200,
       latencyMs: 7,
     });
     expect(latest.hand).toEqual({
-      data: [{ id: 'h1' }],
+      data: [{ keypoints: [{ x: 3, y: 4 }] }],
       ranAtMs: 200,
       latencyMs: 11,
     });

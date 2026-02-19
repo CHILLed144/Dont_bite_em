@@ -8,18 +8,11 @@ import {
   type MediaPipeFaceDetectorMediaPipeModelConfig,
   type MediaPipeFaceDetectorTfjsModelConfig,
 } from '@tensorflow-models/face-detection';
-
-export type FaceBox = { x: number; y: number; w: number; h: number };
-
-export type FaceDetection = {
-  bbox: FaceBox;
-  score?: number;
-};
-
-export type FaceDetectionResult = {
-  present: boolean;
-  faces: FaceDetection[];
-};
+import type {
+  BBoxVideoPx,
+  FaceDetection,
+  FaceDetectionResult,
+} from '../contracts/detections';
 
 export type TfjsFaceDetectorConfig = {
   maxFaces?: number;
@@ -196,7 +189,7 @@ export class TfjsFaceDetector {
     };
   }
 
-  private toCanonicalBox(face: TfjsFace, frameSize: FrameSize): FaceBox | null {
+  private toCanonicalBox(face: TfjsFace, frameSize: FrameSize): BBoxVideoPx | null {
     const x = this.toFiniteNumber(face.box.xMin);
     const y = this.toFiniteNumber(face.box.yMin);
     const width = this.toFiniteNumber(face.box.width);
@@ -234,7 +227,7 @@ export class TfjsFaceDetector {
     return this.denormalizeIfNeeded(keypointBox, frameSize);
   }
 
-  private denormalizeIfNeeded(box: FaceBox, frameSize: FrameSize): FaceBox {
+  private denormalizeIfNeeded(box: BBoxVideoPx, frameSize: FrameSize): BBoxVideoPx {
     const isNormalized =
       box.x >= 0 &&
       box.y >= 0 &&

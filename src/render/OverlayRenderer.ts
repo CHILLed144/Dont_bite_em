@@ -1,15 +1,9 @@
-type Point = { x: number; y: number; name?: string };
-type Rect = { x: number; y: number; w: number; h: number };
-
-type FaceOverlay = {
-  bbox: Rect;
-  score?: number;
-  landmarks?: Point[];
-};
-
-type HandOverlay = {
-  keypoints: Point[];
-};
+import type {
+  BBoxVideoPx,
+  FaceDetection,
+  HandDetection,
+  KeypointVideoPx,
+} from '../contracts/detections';
 
 type DrawOptions = {
   showScores?: boolean;
@@ -23,8 +17,8 @@ type StatsOverlay = {
 };
 
 type ViewportTransformLike = {
-  videoPxToCanvasPx: (p: { x: number; y: number }) => { x: number; y: number };
-  rectVideoPxToCanvasPx: (r: Rect) => Rect;
+  videoPxToCanvasPx: (p: KeypointVideoPx) => { x: number; y: number };
+  rectVideoPxToCanvasPx: (r: BBoxVideoPx) => BBoxVideoPx;
 };
 
 const DEFAULT_TEXT_X = 8;
@@ -48,7 +42,7 @@ export class OverlayRenderer {
     this.ctx.clearRect(0, 0, this.ctx.canvas.width, this.ctx.canvas.height);
   }
 
-  drawFaces(faces: FaceOverlay[], opts?: DrawOptions): void {
+  drawFaces(faces: FaceDetection[], opts?: DrawOptions): void {
     for (const face of faces) {
       const mapped = this.transform.rectVideoPxToCanvasPx(face.bbox);
       this.ctx.strokeRect(mapped.x, mapped.y, mapped.w, mapped.h);
@@ -72,7 +66,7 @@ export class OverlayRenderer {
     }
   }
 
-  drawHands(hands: HandOverlay[], _opts?: DrawOptions): void {
+  drawHands(hands: HandDetection[], _opts?: DrawOptions): void {
     for (const hand of hands) {
       for (const keypoint of hand.keypoints) {
         const mappedPoint = this.transform.videoPxToCanvasPx(keypoint);
@@ -98,4 +92,3 @@ export class OverlayRenderer {
     this.ctx.fill();
   }
 }
-

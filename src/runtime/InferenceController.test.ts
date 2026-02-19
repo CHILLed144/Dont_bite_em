@@ -287,4 +287,53 @@ describe('createInferenceController', () => {
     expect(events).toEqual(['check-face', 'check-hand', 'run-face', 'note-face', 'mark-face']);
     expect(handDetector.calls).toBe(0);
   });
+
+  it('runs face task before hand task when both are eligible in the same tick', async () => {
+    const events: string[] = [];
+    const scheduler: InferenceSchedulerLike = {
+      shouldRunFace: () => {
+        events.push('check-face');
+        return true;
+      },
+      shouldRunHand: () => {
+        events.push('check-hand');
+        return true;
+      },
+      markFaceRun: () => {
+        events.push('mark-face');
+      },
+      markHandRun: () => {
+        events.push('mark-hand');
+      },
+      noteFaceObservation: () => {
+        events.push('note-face');
+      },
+    };
+
+    const faceDetector = createFaceDetector({
+      present: true,
+      onCall: () => events.push('run-face'),
+    });
+    const handDetector = createHandDetector({
+      onCall: () => events.push('run-hand'),
+    });
+
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+    });
+
+    await controller.tick(500, createFrameStub());
+
+    expect(events).toEqual([
+      'check-face',
+      'check-hand',
+      'run-face',
+      'note-face',
+      'mark-face',
+      'run-hand',
+      'mark-hand',
+    ]);
+  });
 });

@@ -52,4 +52,24 @@ describe('InferenceScheduler', () => {
     scheduler.noteFaceObservation(950, true);
     expect(scheduler.shouldRunHand(950)).toBe(true);
   });
+
+  it('preserves per-task cadence when face and hand runs are interleaved', () => {
+    const scheduler = new InferenceScheduler({ faceFps: 10, handFps: 20, faceGraceMs: 300 });
+
+    scheduler.noteFaceObservation(0, true);
+
+    expect(scheduler.shouldRunFace(0)).toBe(true);
+    expect(scheduler.shouldRunHand(0)).toBe(true);
+    scheduler.markFaceRun(0);
+    scheduler.markHandRun(0);
+
+    expect(scheduler.shouldRunFace(50)).toBe(false);
+    expect(scheduler.shouldRunHand(50)).toBe(true);
+    scheduler.markHandRun(50);
+
+    expect(scheduler.shouldRunFace(99)).toBe(false);
+    expect(scheduler.shouldRunFace(100)).toBe(true);
+    expect(scheduler.shouldRunHand(99)).toBe(false);
+    expect(scheduler.shouldRunHand(100)).toBe(true);
+  });
 });

@@ -60,7 +60,7 @@ export function createFakeOverlayController(args: FakeOverlayControllerArgs): Fa
 
     if (renderer) {
       const scene = buildFakeOverlayScene(metrics);
-      renderer.drawFaces(scene.faces, { showScores: true, showLandmarkNames: true });
+      renderer.drawFaces(scene.faces, { showScores: true, showKeypointNames: true });
       renderer.drawHands(scene.hands);
     }
   };
@@ -118,4 +118,3 @@ export function createFakeOverlayController(args: FakeOverlayControllerArgs): Fa
     },
   };
 }
-

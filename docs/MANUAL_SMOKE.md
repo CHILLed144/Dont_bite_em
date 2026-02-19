@@ -13,7 +13,7 @@ Detailed camera procedure: `docs/manual-smoke-camera.md`
 
 ## Overlay Alignment (Later)
 
-1. Fake bbox/landmarks draw correctly and remain aligned on resize.
+1. Fake bbox/keypoints draw correctly and remain aligned on resize.
 
 ## Privacy (Later)
 

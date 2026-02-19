@@ -42,8 +42,8 @@
   - Confirm overlays render correctly each time and there is no duplicate-loop behavior or console spam.
 - TFJS face mode:
   - Start camera, set `Mode` to `TFJS Face`, and enable `Inference`.
-  - Face boxes appear and align with the visible face.
-  - Resize the viewport and toggle `MirrorX`; boxes remain aligned.
+  - Face boxes and keypoints (including mouth point when available) appear and align with the visible face.
+  - Resize the viewport and toggle `MirrorX`; boxes and keypoints remain aligned.
   - `faceRuns` roughly follows scheduler face FPS and UI remains responsive.
 
 ## Cleanup

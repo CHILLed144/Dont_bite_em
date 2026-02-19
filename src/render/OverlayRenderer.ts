@@ -7,7 +7,7 @@ import type {
 
 type DrawOptions = {
   showScores?: boolean;
-  showLandmarkNames?: boolean;
+  showKeypointNames?: boolean;
 };
 
 type StatsOverlay = {
@@ -51,16 +51,17 @@ export class OverlayRenderer {
         this.ctx.fillText(face.score.toFixed(2), mapped.x, Math.max(12, mapped.y - 4));
       }
 
-      if (!face.landmarks) {
+      const facePoints = face.keypoints;
+      if (!facePoints) {
         continue;
       }
 
-      for (const landmark of face.landmarks) {
-        const mappedPoint = this.transform.videoPxToCanvasPx(landmark);
+      for (const facePoint of facePoints) {
+        const mappedPoint = this.transform.videoPxToCanvasPx(facePoint);
         this.drawPoint(mappedPoint.x, mappedPoint.y);
 
-        if (opts?.showLandmarkNames && landmark.name) {
-          this.ctx.fillText(landmark.name, mappedPoint.x + 4, mappedPoint.y - 4);
+        if (opts?.showKeypointNames && facePoint.name) {
+          this.ctx.fillText(facePoint.name, mappedPoint.x + 4, mappedPoint.y - 4);
         }
       }
     }

@@ -82,6 +82,20 @@ describe('OverlayRenderer', () => {
     expect(calls).toContainEqual({ name: 'strokeRect', args: [100, 110, 120, 140] });
   });
 
+  it('drawFaces() renders face keypoints when provided', () => {
+    const { ctx, calls } = createMockContext();
+    const { transform, pointCalls } = createTransformStub();
+    const renderer = new OverlayRenderer(ctx, transform);
+
+    renderer.drawFaces([{ bbox: { x: 1, y: 2, w: 3, h: 4 }, keypoints: [{ x: 10, y: 20 }] }]);
+
+    expect(pointCalls).toEqual([{ x: 10, y: 20 }]);
+    const arcCalls = calls.filter((c): c is Extract<Call, { name: 'arc' }> => c.name === 'arc');
+    expect(arcCalls).toHaveLength(1);
+    expect(arcCalls[0].args[0]).toBe(1010);
+    expect(arcCalls[0].args[1]).toBe(2020);
+  });
+
   it('drawHands() maps keypoints through transform and draws point primitives', () => {
     const { ctx, calls } = createMockContext();
     const { transform, pointCalls } = createTransformStub();

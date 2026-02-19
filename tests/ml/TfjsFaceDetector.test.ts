@@ -95,6 +95,39 @@ describe('TfjsFaceDetector', () => {
     );
   });
 
+  it('maps detector keypoints into canonical video pixel coordinates', async () => {
+    const estimateFaces = vi.fn().mockResolvedValue([
+      {
+        box: { xMin: 10, yMin: 20, width: 30, height: 40, xMax: 40, yMax: 60 },
+        keypoints: [
+          { x: 0.5, y: 0.75, name: 'mouth_center' },
+          { x: 120, y: 140, name: 'left_eye' },
+          { x: Number.NaN, y: 10, name: 'invalid' },
+        ],
+        score: 0.92,
+      },
+    ]);
+    const dispose = vi.fn();
+    createDetectorMock.mockResolvedValue({ estimateFaces, dispose });
+
+    const detector = new TfjsFaceDetector();
+    const result = await detector.detect(createVideoFrame({ videoWidth: 640, videoHeight: 480 }));
+
+    expect(result).toEqual({
+      present: true,
+      faces: [
+        {
+          bbox: { x: 10, y: 20, w: 30, h: 40 },
+          score: 0.92,
+          keypoints: [
+            { x: 320, y: 360, name: 'mouth_center' },
+            { x: 120, y: 140, name: 'left_eye' },
+          ],
+        },
+      ],
+    });
+  });
+
   it('applies score threshold filtering', async () => {
     const estimateFaces = vi.fn().mockResolvedValue([
       {
@@ -163,7 +196,16 @@ describe('TfjsFaceDetector', () => {
 
     expect(result).toEqual({
       present: true,
-      faces: [{ bbox: { x: 100, y: 120, w: 120, h: 120 } }],
+      faces: [
+        {
+          bbox: { x: 100, y: 120, w: 120, h: 120 },
+          keypoints: [
+            { x: 100, y: 120 },
+            { x: 220, y: 120 },
+            { x: 120, y: 240 },
+          ],
+        },
+      ],
     });
   });
 });

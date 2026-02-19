@@ -12,6 +12,7 @@ import type {
   BBoxVideoPx,
   FaceDetection,
   FaceDetectionResult,
+  KeypointVideoPx,
   VideoFrameSource,
 } from '../contracts';
 import { createDebugLogger } from '../runtime/debugLogger';
@@ -186,9 +187,12 @@ export class TfjsFaceDetector {
       return null;
     }
 
+    const keypoints = this.toCanonicalKeypoints(face, frameSize);
+
     return {
       bbox: canonicalBox,
       ...(score !== undefined ? { score } : {}),
+      ...(keypoints.length > 0 ? { keypoints } : {}),
     };
   }
 
@@ -262,6 +266,33 @@ export class TfjsFaceDetector {
     }
 
     return typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : undefined;
+  }
+
+  private toCanonicalKeypoints(face: TfjsFace, frameSize: FrameSize): KeypointVideoPx[] {
+    const rawKeypoints = Array.isArray(face.keypoints) ? face.keypoints : [];
+    const canonicalKeypoints: KeypointVideoPx[] = [];
+
+    for (const rawKeypoint of rawKeypoints) {
+      const x = this.toFiniteNumber((rawKeypoint as { x?: unknown }).x);
+      const y = this.toFiniteNumber((rawKeypoint as { y?: unknown }).y);
+      if (x === null || y === null) {
+        continue;
+      }
+
+      const isNormalized = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+      const canonicalPoint = {
+        x: isNormalized ? x * frameSize.videoWidth : x,
+        y: isNormalized ? y * frameSize.videoHeight : y,
+      };
+      const name = (rawKeypoint as { name?: unknown }).name;
+
+      canonicalKeypoints.push({
+        ...canonicalPoint,
+        ...(typeof name === 'string' ? { name } : {}),
+      });
+    }
+
+    return canonicalKeypoints;
   }
 
   private toFiniteNumber(value: unknown): number | null {

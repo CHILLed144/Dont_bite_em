@@ -5,7 +5,7 @@ export type KeypointVideoPx = { x: number; y: number; name?: string };
 export type FaceDetection = {
   bbox: BBoxVideoPx;
   score?: number;
-  landmarks?: KeypointVideoPx[];
+  keypoints?: KeypointVideoPx[];
 };
 
 export type HandDetection = {

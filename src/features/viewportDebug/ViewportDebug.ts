@@ -177,6 +177,13 @@ class FakeFaceDetector implements FaceDetector {
     const faceY = 0.2 * metrics.videoH;
     const faceW = 0.4 * metrics.videoW;
     const faceH = 0.4 * metrics.videoH;
+    const keypoints = [
+      { x: faceX, y: faceY, name: 'tl' },
+      { x: faceX + faceW, y: faceY, name: 'tr' },
+      { x: faceX, y: faceY + faceH, name: 'bl' },
+      { x: faceX + faceW, y: faceY + faceH, name: 'br' },
+      { x: faceX + faceW / 2, y: faceY + faceH * 0.7, name: 'mouth_center' },
+    ];
 
     return {
       present: true,
@@ -184,13 +191,7 @@ class FakeFaceDetector implements FaceDetector {
         {
           bbox: { x: faceX, y: faceY, w: faceW, h: faceH },
           score: 0.99,
-          landmarks: [
-            { x: faceX, y: faceY, name: 'tl' },
-            { x: faceX + faceW, y: faceY, name: 'tr' },
-            { x: faceX, y: faceY + faceH, name: 'bl' },
-            { x: faceX + faceW, y: faceY + faceH, name: 'br' },
-            { x: faceX + faceW / 2, y: faceY + faceH / 2, name: 'c' },
-          ],
+          keypoints,
         },
       ],
     };
@@ -452,7 +453,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     ctx.strokeStyle = '#ff3b30';
     ctx.fillStyle = '#ff3b30';
     ctx.lineWidth = Math.max(2, metrics.dpr * 2);
-    inferenceRenderer.drawFaces(faces, { showScores: true, showLandmarkNames: true });
+    inferenceRenderer.drawFaces(faces, { showScores: true, showKeypointNames: true });
     ctx.strokeStyle = '#39ff88';
     ctx.fillStyle = '#39ff88';
     inferenceRenderer.drawHands(hands);

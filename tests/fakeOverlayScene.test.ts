@@ -31,18 +31,18 @@ describe('buildFakeOverlayScene', () => {
     expect(scene.faces[0].score).toBe(0.98);
   });
 
-  it('includes landmarks at 4 corners and center of the fake face bbox', () => {
+  it('includes face keypoints at 4 corners and mouth center of the fake face bbox', () => {
     const metrics = createMetrics({ videoW: 200, videoH: 100 });
     const scene = buildFakeOverlayScene(metrics);
 
-    const landmarks = scene.faces[0].landmarks ?? [];
-    expect(landmarks).toHaveLength(5);
-    expect(landmarks).toEqual([
+    const keypoints = scene.faces[0].keypoints ?? [];
+    expect(keypoints).toHaveLength(5);
+    expect(keypoints).toEqual([
       { x: 40, y: 20, name: 'tl' },
       { x: 120, y: 20, name: 'tr' },
       { x: 40, y: 60, name: 'bl' },
       { x: 120, y: 60, name: 'br' },
-      { x: 80, y: 40, name: 'c' },
+      { x: 80, y: 48, name: 'mouth_center' },
     ]);
   });
 
@@ -60,4 +60,3 @@ describe('buildFakeOverlayScene', () => {
     });
   });
 });
-

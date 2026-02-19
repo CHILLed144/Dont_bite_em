@@ -12,16 +12,16 @@ export function buildFakeOverlayScene(metrics: ViewportMetrics): FakeOverlayScen
   const faceW = 0.4 * metrics.videoW;
   const faceH = 0.4 * metrics.videoH;
 
-  const landmarks: KeypointVideoPx[] = [
+  const keypoints: KeypointVideoPx[] = [
     { x: faceX, y: faceY, name: 'tl' },
     { x: faceX + faceW, y: faceY, name: 'tr' },
     { x: faceX, y: faceY + faceH, name: 'bl' },
     { x: faceX + faceW, y: faceY + faceH, name: 'br' },
-    { x: faceX + faceW / 2, y: faceY + faceH / 2, name: 'c' },
+    { x: faceX + faceW / 2, y: faceY + faceH * 0.7, name: 'mouth_center' },
   ];
 
   return {
-    faces: [{ bbox: { x: faceX, y: faceY, w: faceW, h: faceH }, score: 0.98, landmarks }],
+    faces: [{ bbox: { x: faceX, y: faceY, w: faceW, h: faceH }, score: 0.98, keypoints }],
     hands: [
       {
         keypoints: [

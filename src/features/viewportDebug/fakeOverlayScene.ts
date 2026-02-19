@@ -1,16 +1,9 @@
 import type { ViewportMetrics } from '../../ui/ViewportManager';
-
-type OverlayPoint = { x: number; y: number; name?: string };
-type OverlayFace = {
-  bbox: { x: number; y: number; w: number; h: number };
-  score?: number;
-  landmarks?: OverlayPoint[];
-};
-type OverlayHand = { keypoints: OverlayPoint[] };
+import type { FaceDetection, HandDetection, KeypointVideoPx } from '../../contracts/detections';
 
 export type FakeOverlayScene = {
-  faces: OverlayFace[];
-  hands: OverlayHand[];
+  faces: FaceDetection[];
+  hands: HandDetection[];
 };
 
 export function buildFakeOverlayScene(metrics: ViewportMetrics): FakeOverlayScene {
@@ -19,7 +12,7 @@ export function buildFakeOverlayScene(metrics: ViewportMetrics): FakeOverlayScen
   const faceW = 0.4 * metrics.videoW;
   const faceH = 0.4 * metrics.videoH;
 
-  const landmarks = [
+  const landmarks: KeypointVideoPx[] = [
     { x: faceX, y: faceY, name: 'tl' },
     { x: faceX + faceW, y: faceY, name: 'tr' },
     { x: faceX, y: faceY + faceH, name: 'bl' },
@@ -42,4 +35,3 @@ export function buildFakeOverlayScene(metrics: ViewportMetrics): FakeOverlayScen
     ],
   };
 }
-

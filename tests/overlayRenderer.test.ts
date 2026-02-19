@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { BBoxVideoPx, KeypointVideoPx } from '../src/contracts/detections';
 import { OverlayRenderer } from '../src/render/OverlayRenderer';
 
 type Call =
@@ -40,16 +41,16 @@ function createMockContext(canvasW = 640, canvasH = 480): {
 }
 
 function createTransformStub() {
-  const rectCalls: Array<{ x: number; y: number; w: number; h: number }> = [];
-  const pointCalls: Array<{ x: number; y: number }> = [];
+  const rectCalls: BBoxVideoPx[] = [];
+  const pointCalls: KeypointVideoPx[] = [];
 
   return {
     transform: {
-      rectVideoPxToCanvasPx: (rect: { x: number; y: number; w: number; h: number }) => {
+      rectVideoPxToCanvasPx: (rect: BBoxVideoPx) => {
         rectCalls.push(rect);
         return { x: 100, y: 110, w: 120, h: 140 };
       },
-      videoPxToCanvasPx: (point: { x: number; y: number }) => {
+      videoPxToCanvasPx: (point: KeypointVideoPx) => {
         pointCalls.push(point);
         return { x: point.x + 1000, y: point.y + 2000 };
       },
@@ -131,4 +132,3 @@ describe('OverlayRenderer', () => {
     expect(textCalls.length).toBeGreaterThan(0);
   });
 });
-

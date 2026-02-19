@@ -444,9 +444,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       inferenceRenderer = new OverlayRenderer(ctx, transform);
     }
 
-    const faces: FaceDetection[] = latest.face?.data ?? [];
+    const faces: FaceDetection[] = latest.face?.faces ?? [];
     const isFakeMode = getCurrentMode() === 'fake';
-    const hands: HandDetection[] = isFakeMode ? (latest.hand?.data ?? []) : [];
+    const hands: HandDetection[] = isFakeMode ? (latest.hand?.hands ?? []) : [];
 
     ctx.save();
     ctx.strokeStyle = '#ff3b30';

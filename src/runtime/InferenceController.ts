@@ -23,6 +23,8 @@ export interface InferenceSchedulerLike {
 }
 
 export type InferenceControllerLatest = InferenceSnapshot;
+type InferenceTaskId = 'face' | 'hand';
+const ORDERED_TASK_IDS: InferenceTaskId[] = ['face', 'hand'];
 
 type InferenceControllerDeps = {
   scheduler: InferenceSchedulerLike;
@@ -54,52 +56,74 @@ export function createInferenceController(deps: InferenceControllerDeps) {
     errors: [],
   };
 
+  const taskRegistry: Record<
+    InferenceTaskId,
+    {
+      shouldRun: (nowMs: number) => boolean;
+      run: (nowMs: number, frame: VideoFrameSource) => Promise<void>;
+    }
+  > = {
+    face: {
+      shouldRun: (nowMs) => scheduler.shouldRunFace(nowMs),
+      run: async (nowMs, frame) => {
+        const startedAtMs = getTimeMs();
+        try {
+          const faceResult = await faceDetector.detect(frame);
+          const completedAtMs = getTimeMs();
+          scheduler.noteFaceObservation(nowMs, faceResult.present);
+          scheduler.markFaceRun(nowMs);
+          latest.face = {
+            present: faceResult.present,
+            faces: faceResult.faces,
+            ranAtMs: nowMs,
+            latencyMs: completedAtMs - startedAtMs,
+          };
+        } catch (error) {
+          latest.errors.push({
+            kind: 'face',
+            atMs: nowMs,
+            message: toErrorMessage(error),
+          });
+        }
+      },
+    },
+    hand: {
+      shouldRun: (nowMs) => scheduler.shouldRunHand(nowMs),
+      run: async (nowMs, frame) => {
+        const startedAtMs = getTimeMs();
+        try {
+          const handResult = await handDetector.detect(frame);
+          const completedAtMs = getTimeMs();
+          scheduler.markHandRun(nowMs);
+          latest.hand = {
+            hands: handResult.hands,
+            ranAtMs: nowMs,
+            latencyMs: completedAtMs - startedAtMs,
+          };
+        } catch (error) {
+          latest.errors.push({
+            kind: 'hand',
+            atMs: nowMs,
+            message: toErrorMessage(error),
+          });
+        }
+      },
+    },
+  };
+
   let queue: Promise<void> = Promise.resolve();
 
   async function runTick(nowMs: number, frame: VideoFrameSource): Promise<void> {
-    const shouldRunFace = scheduler.shouldRunFace(nowMs);
-    const shouldRunHand = scheduler.shouldRunHand(nowMs);
+    const shouldRunByTask: Record<InferenceTaskId, boolean> = {
+      face: taskRegistry.face.shouldRun(nowMs),
+      hand: taskRegistry.hand.shouldRun(nowMs),
+    };
 
-    if (shouldRunFace) {
-      const startedAtMs = getTimeMs();
-      try {
-        const faceResult = await faceDetector.detect(frame);
-        const completedAtMs = getTimeMs();
-        scheduler.noteFaceObservation(nowMs, faceResult.present);
-        scheduler.markFaceRun(nowMs);
-        latest.face = {
-          present: faceResult.present,
-          faces: faceResult.faces,
-          ranAtMs: nowMs,
-          latencyMs: completedAtMs - startedAtMs,
-        };
-      } catch (error) {
-        latest.errors.push({
-          kind: 'face',
-          atMs: nowMs,
-          message: toErrorMessage(error),
-        });
+    for (const taskId of ORDERED_TASK_IDS) {
+      if (!shouldRunByTask[taskId]) {
+        continue;
       }
-    }
-
-    if (shouldRunHand) {
-      const startedAtMs = getTimeMs();
-      try {
-        const handResult = await handDetector.detect(frame);
-        const completedAtMs = getTimeMs();
-        scheduler.markHandRun(nowMs);
-        latest.hand = {
-          hands: handResult.hands,
-          ranAtMs: nowMs,
-          latencyMs: completedAtMs - startedAtMs,
-        };
-      } catch (error) {
-        latest.errors.push({
-          kind: 'hand',
-          atMs: nowMs,
-          message: toErrorMessage(error),
-        });
-      }
+      await taskRegistry[taskId].run(nowMs, frame);
     }
   }
 

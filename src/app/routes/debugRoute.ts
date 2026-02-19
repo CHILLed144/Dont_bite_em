@@ -1,9 +1,13 @@
 import { mountCameraDebug } from '../../features/cameraDebug/CameraDebug';
 import { mountViewportDebug } from '../../features/viewportDebug/ViewportDebug';
+import { isDebugLoggingEnabled, setDebugLoggingEnabled } from '../../runtime/debugLogger';
 
 type DebugTool = 'viewport' | 'camera';
 
 export function mountDebugRoute(root: HTMLElement): () => void {
+  const previousDebugLogging = isDebugLoggingEnabled();
+  setDebugLoggingEnabled(true);
+
   let activeTool: DebugTool = 'viewport';
   let cleanupTool: (() => void) | null = null;
 
@@ -63,5 +67,6 @@ export function mountDebugRoute(root: HTMLElement): () => void {
     cameraTab.removeEventListener('click', handleCameraClick);
     cleanupTool?.();
     root.replaceChildren();
+    setDebugLoggingEnabled(previousDebugLogging);
   };
 }

@@ -70,7 +70,6 @@ export function createInferenceController(deps: InferenceControllerDeps) {
         latest.face = {
           present: faceResult.present,
           faces: faceResult.faces,
-          data: faceResult.faces,
           ranAtMs: nowMs,
           latencyMs: completedAtMs - startedAtMs,
         };
@@ -91,7 +90,6 @@ export function createInferenceController(deps: InferenceControllerDeps) {
         scheduler.markHandRun(nowMs);
         latest.hand = {
           hands: handResult.hands,
-          data: handResult.hands,
           ranAtMs: nowMs,
           latencyMs: completedAtMs - startedAtMs,
         };

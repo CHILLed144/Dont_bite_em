@@ -9,16 +9,12 @@ export type InferenceError = {
 export type FaceInferenceSnapshot = {
   present: boolean;
   faces: FaceDetection[];
-  // Temporary compatibility alias while callers migrate from `data`.
-  data?: FaceDetection[];
   ranAtMs: number;
   latencyMs: number;
 };
 
 export type HandInferenceSnapshot = {
   hands: HandDetection[];
-  // Temporary compatibility alias while callers migrate from `data`.
-  data?: HandDetection[];
   ranAtMs: number;
   latencyMs: number;
 };

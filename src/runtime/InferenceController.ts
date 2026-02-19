@@ -3,9 +3,9 @@ import type {
   FaceDetectionResult,
   HandDetection,
   HandDetectionResult,
-} from '../contracts/detections';
-
-export type VideoFrameSource = unknown;
+  VideoFrameSource,
+} from '../contracts';
+export type { VideoFrameSource } from '../contracts';
 
 export interface FaceDetector {
   detect(frame: VideoFrameSource): Promise<FaceDetectionResult>;

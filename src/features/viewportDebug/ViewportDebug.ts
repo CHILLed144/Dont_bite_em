@@ -394,11 +394,20 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     const facePresent = inferenceScheduler?.isFacePresent() ?? false;
     const faceLatency = latest?.face?.latencyMs;
     const handLatency = latest?.hand?.latencyMs;
+    const handsDetected = latest?.hand?.hands.length ?? 0;
+    const handKeypoints = latest?.hand?.hands.reduce((sum, hand) => sum + hand.keypoints.length, 0) ?? 0;
+    const firstHandKeypoint = latest?.hand?.hands[0]?.keypoints[0];
+    const firstHandKeypointText = firstHandKeypoint
+      ? `${Math.round(firstHandKeypoint.x)},${Math.round(firstHandKeypoint.y)}`
+      : 'n/a';
 
     inferenceLine.textContent =
       `Inference: ${enabled} | mode=${mode} ` +
       `faceRuns=${faceRuns} ` +
       `handRuns=${handRuns} ` +
+      `handsDetected=${handsDetected} ` +
+      `handKeypoints=${handKeypoints} ` +
+      `firstHandKp=${firstHandKeypointText} ` +
       `handTfjs=${handTfjsEnabled} ` +
       `facePresent=${String(facePresent)} ` +
       `lastFaceLatencyMs=${typeof faceLatency === 'number' ? faceLatency.toFixed(1) : 'n/a'} ` +

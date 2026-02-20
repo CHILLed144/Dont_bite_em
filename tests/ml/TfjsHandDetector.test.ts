@@ -111,4 +111,31 @@ describe('TfjsHandDetector', () => {
 
     expect(result).toEqual({ hands: [] });
   });
+
+  it('maps alternate keypoint payload shapes (tuple arrays and landmarks fallback)', async () => {
+    const estimateHands = vi.fn().mockResolvedValue([
+      {
+        landmarks: [
+          [0.25, 0.5, 'wrist'],
+          [160, 120],
+        ],
+      },
+    ]);
+    const dispose = vi.fn();
+    createDetectorMock.mockResolvedValue({ estimateHands, dispose });
+
+    const detector = new TfjsHandDetector();
+    const result = await detector.detect(createVideoFrame({ videoWidth: 640, videoHeight: 480 }) as never);
+
+    expect(result).toEqual({
+      hands: [
+        {
+          keypoints: [
+            { x: 160, y: 240, name: 'wrist' },
+            { x: 160, y: 120 },
+          ],
+        },
+      ],
+    });
+  });
 });

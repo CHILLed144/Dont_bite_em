@@ -7,6 +7,9 @@ type Call =
   | { name: 'strokeRect'; args: [number, number, number, number] }
   | { name: 'fillText'; args: [string, number, number] }
   | { name: 'beginPath'; args: [] }
+  | { name: 'moveTo'; args: [number, number] }
+  | { name: 'lineTo'; args: [number, number] }
+  | { name: 'stroke'; args: [] }
   | { name: 'arc'; args: [number, number, number, number, number] }
   | { name: 'fill'; args: [] };
 
@@ -24,6 +27,15 @@ function createMockContext(): { ctx: CanvasRenderingContext2D; calls: Call[] } {
     },
     beginPath: () => {
       calls.push({ name: 'beginPath', args: [] });
+    },
+    moveTo: (x: number, y: number) => {
+      calls.push({ name: 'moveTo', args: [x, y] });
+    },
+    lineTo: (x: number, y: number) => {
+      calls.push({ name: 'lineTo', args: [x, y] });
+    },
+    stroke: () => {
+      calls.push({ name: 'stroke', args: [] });
     },
     arc: (x: number, y: number, r: number, start: number, end: number) => {
       calls.push({ name: 'arc', args: [x, y, r, start, end] });

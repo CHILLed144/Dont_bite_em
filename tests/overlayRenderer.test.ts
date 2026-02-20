@@ -7,6 +7,9 @@ type Call =
   | { name: 'strokeRect'; args: [number, number, number, number] }
   | { name: 'fillText'; args: [string, number, number] }
   | { name: 'beginPath'; args: [] }
+  | { name: 'moveTo'; args: [number, number] }
+  | { name: 'lineTo'; args: [number, number] }
+  | { name: 'stroke'; args: [] }
   | { name: 'arc'; args: [number, number, number, number, number] }
   | { name: 'fill'; args: [] };
 
@@ -28,6 +31,15 @@ function createMockContext(canvasW = 640, canvasH = 480): {
     },
     beginPath: () => {
       calls.push({ name: 'beginPath', args: [] });
+    },
+    moveTo: (x: number, y: number) => {
+      calls.push({ name: 'moveTo', args: [x, y] });
+    },
+    lineTo: (x: number, y: number) => {
+      calls.push({ name: 'lineTo', args: [x, y] });
+    },
+    stroke: () => {
+      calls.push({ name: 'stroke', args: [] });
     },
     arc: (x: number, y: number, r: number, start: number, end: number) => {
       calls.push({ name: 'arc', args: [x, y, r, start, end] });
@@ -96,25 +108,22 @@ describe('OverlayRenderer', () => {
     expect(arcCalls[0].args[1]).toBe(2020);
   });
 
-  it('drawHands() maps keypoints through transform and draws point primitives', () => {
+  it('drawHands() maps keypoints through transform, draws skeleton lines, and point primitives', () => {
     const { ctx, calls } = createMockContext();
     const { transform, pointCalls } = createTransformStub();
     const renderer = new OverlayRenderer(ctx, transform);
 
-    renderer.drawHands([{ keypoints: [{ x: 10, y: 20 }, { x: 30, y: 40 }] }]);
+    const keypoints = Array.from({ length: 21 }, (_, i) => ({ x: i * 10, y: i * 5 }));
+    renderer.drawHands([{ keypoints }]);
 
-    expect(pointCalls).toEqual([
-      { x: 10, y: 20 },
-      { x: 30, y: 40 },
-    ]);
+    expect(pointCalls).toEqual(keypoints);
 
     const arcCalls = calls.filter((c): c is Extract<Call, { name: 'arc' }> => c.name === 'arc');
-    expect(arcCalls).toHaveLength(2);
-    expect(arcCalls[0].args[0]).toBe(1010);
-    expect(arcCalls[0].args[1]).toBe(2020);
-    expect(arcCalls[1].args[0]).toBe(1030);
-    expect(arcCalls[1].args[1]).toBe(2040);
-    expect(calls.filter((c) => c.name === 'fill')).toHaveLength(2);
+    expect(arcCalls).toHaveLength(21);
+    expect(calls.filter((c) => c.name === 'fill')).toHaveLength(21);
+    expect(calls.filter((c) => c.name === 'moveTo')).toHaveLength(21);
+    expect(calls.filter((c) => c.name === 'lineTo')).toHaveLength(21);
+    expect(calls.filter((c) => c.name === 'stroke')).toHaveLength(21);
   });
 
   it('delegates mirror/letterbox behavior to transform and does not do coordinate math itself', () => {

@@ -24,6 +24,14 @@ type ViewportTransformLike = {
 const DEFAULT_TEXT_X = 8;
 const DEFAULT_TEXT_Y = 16;
 const DEFAULT_TEXT_LINE_H = 16;
+const HAND_CONNECTIONS: Array<[number, number]> = [
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  [13, 17], [17, 18], [18, 19], [19, 20],
+  [0, 17],
+];
 
 export class OverlayRenderer {
   private ctx: CanvasRenderingContext2D;
@@ -69,8 +77,22 @@ export class OverlayRenderer {
 
   drawHands(hands: HandDetection[], _opts?: DrawOptions): void {
     for (const hand of hands) {
-      for (const keypoint of hand.keypoints) {
-        const mappedPoint = this.transform.videoPxToCanvasPx(keypoint);
+      const mappedKeypoints = hand.keypoints.map((keypoint) => this.transform.videoPxToCanvasPx(keypoint));
+
+      for (const [fromIdx, toIdx] of HAND_CONNECTIONS) {
+        const fromPoint = mappedKeypoints[fromIdx];
+        const toPoint = mappedKeypoints[toIdx];
+        if (!fromPoint || !toPoint) {
+          continue;
+        }
+
+        this.ctx.beginPath();
+        this.ctx.moveTo(fromPoint.x, fromPoint.y);
+        this.ctx.lineTo(toPoint.x, toPoint.y);
+        this.ctx.stroke();
+      }
+
+      for (const mappedPoint of mappedKeypoints) {
         this.drawPoint(mappedPoint.x, mappedPoint.y);
       }
     }

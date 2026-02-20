@@ -9,7 +9,6 @@ import {
   type MediaPipeHandsTfjsModelConfig,
 } from '@tensorflow-models/hand-pose-detection';
 import type { HandDetection, HandDetectionResult, KeypointVideoPx, VideoFrameSource } from '../contracts';
-import { createDebugLogger } from '../runtime/debugLogger';
 
 export type TfjsHandDetectorConfig = {
   maxHands?: number;
@@ -35,7 +34,6 @@ const DEFAULT_CONFIG: Required<Pick<TfjsHandDetectorConfig, 'maxHands' | 'runtim
   runtime: 'tfjs',
   modelType: 'full',
 };
-const logger = createDebugLogger('TfjsHandDetector');
 
 export class TfjsHandDetector {
   private config: TfjsHandDetectorConfig;
@@ -43,7 +41,6 @@ export class TfjsHandDetector {
   private detector?: TfjsModelHandDetector;
 
   private loadPromise?: Promise<void>;
-  private debugFrameCount = 0;
   private scratchCanvas: HTMLCanvasElement | null = null;
   private scratchCtx: CanvasRenderingContext2D | null = null;
 
@@ -98,38 +95,6 @@ export class TfjsHandDetector {
     });
 
     const hands = rawHands.map((hand) => this.toCanonicalHand(hand, video));
-    this.debugFrameCount += 1;
-    if (rawHands.length > 0) {
-      const firstRaw = rawHands[0] as unknown as Record<string, unknown>;
-      const rawKeypoints = Array.isArray(firstRaw.keypoints) ? firstRaw.keypoints : undefined;
-      const rawLandmarks = Array.isArray(firstRaw.landmarks) ? firstRaw.landmarks : undefined;
-      const samplePoint = (rawKeypoints?.[0] ?? rawLandmarks?.[0]) as unknown;
-      const totalMappedKeypoints = hands.reduce((sum, hand) => sum + hand.keypoints.length, 0);
-      const shouldLog = this.debugFrameCount % 10 === 0 || totalMappedKeypoints === 0;
-
-      if (shouldLog) {
-        logger.debug({
-          frame: this.debugFrameCount,
-          rawHands: rawHands.length,
-          mappedHands: hands.length,
-          mappedKeypoints: totalMappedKeypoints,
-          firstRawKeys: Object.keys(firstRaw).slice(0, 10),
-          firstRawKeypointsLen: rawKeypoints?.length ?? null,
-          firstRawLandmarksLen: rawLandmarks?.length ?? null,
-          samplePointType: Array.isArray(samplePoint) ? 'array' : typeof samplePoint,
-          samplePointPreview:
-            samplePoint && typeof samplePoint === 'object' && !Array.isArray(samplePoint)
-              ? {
-                  x: (samplePoint as { x?: unknown; X?: unknown }).x ?? (samplePoint as { X?: unknown }).X ?? null,
-                  y: (samplePoint as { y?: unknown; Y?: unknown }).y ?? (samplePoint as { Y?: unknown }).Y ?? null,
-                  name: (samplePoint as { name?: unknown }).name ?? null,
-                }
-              : Array.isArray(samplePoint)
-                ? samplePoint.slice(0, 4)
-                : samplePoint ?? null,
-        });
-      }
-    }
     return { hands };
   }
 

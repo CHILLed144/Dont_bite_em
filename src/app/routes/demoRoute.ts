@@ -59,88 +59,90 @@ function toHandSnapshot(hand: InferenceSnapshot['hand'] | undefined, nowMs: numb
 export function mountDemoRoute(root: HTMLElement): () => void {
   const camera = new CameraService();
 
-  const title = document.createElement('h1');
-  title.textContent = 'Demo';
+  const page = document.createElement('div');
+  page.className = 'demoPage';
 
-  const controls = document.createElement('div');
-  controls.className = 'vp-controls';
+  const title = document.createElement('pre');
+  title.className = 'demoTitle';
+  title.textContent = "DON'T BITE EM!!";
 
-  const startButton = document.createElement('button');
-  startButton.type = 'button';
-  startButton.textContent = 'Start Camera';
+  const viewportCard = document.createElement('section');
+  viewportCard.className = 'viewportCard';
 
-  const stopButton = document.createElement('button');
-  stopButton.type = 'button';
-  stopButton.textContent = 'Stop Camera';
+  const viewportLayers = document.createElement('div');
+  viewportLayers.className = 'viewportLayers';
 
-  const detectionLabel = document.createElement('label');
-  detectionLabel.className = 'vp-toggle';
   const detectionInput = document.createElement('input');
   detectionInput.type = 'checkbox';
   detectionInput.checked = false;
   detectionInput.disabled = true;
-  detectionLabel.append(detectionInput, document.createTextNode(' Detection On'));
-
-  controls.append(startButton, stopButton, detectionLabel);
-
-  const stage = document.createElement('div');
-  stage.className = 'vp-stage';
 
   const video = document.createElement('video');
   video.autoplay = false;
   video.playsInline = true;
   video.muted = true;
-  video.className = 'vp-video';
+  video.className = 'viewportVideo';
 
   const canvas = document.createElement('canvas');
-  canvas.className = 'vp-canvas';
+  canvas.className = 'viewportCanvas';
+
+  const overlayUI = document.createElement('div');
+  overlayUI.className = 'viewportOverlayUI';
+
+  const stateOverlay = document.createElement('div');
+  stateOverlay.className = 'viewportStateOverlay';
+
+  const stateIcon = document.createElement('span');
+  stateIcon.className = 'material-symbols-rounded viewportStateIcon';
+
+  const stateTitle = document.createElement('p');
+  stateTitle.className = 'viewportStateTitle';
+
+  const stateText = document.createElement('p');
+  stateText.className = 'viewportStateText';
+
+  const stateSpinner = document.createElement('div');
+  stateSpinner.className = 'viewportSpinner';
+  stateSpinner.setAttribute('aria-hidden', 'true');
+
+  const stateButton = document.createElement('button');
+  stateButton.type = 'button';
+  stateButton.className = 'viewportStateButton';
+
+  stateOverlay.append(stateSpinner, stateIcon, stateTitle, stateText, stateButton);
 
   const floatingButtons = document.createElement('div');
-  floatingButtons.className = 'vp-fab-layer';
+  floatingButtons.className = 'floatingButtons';
   floatingButtons.hidden = true;
 
   const soundButton = document.createElement('button');
   soundButton.type = 'button';
-  soundButton.className = 'vp-fab vp-fab-sound';
+  soundButton.className = 'floatingButton floatingButtonSound';
   const soundIcon = document.createElement('span');
   soundIcon.className = 'material-symbols-rounded';
   soundButton.append(soundIcon);
 
   const overlayButton = document.createElement('button');
   overlayButton.type = 'button';
-  overlayButton.className = 'vp-fab vp-fab-overlay';
+  overlayButton.className = 'floatingButton floatingButtonOverlay';
   const overlayIcon = document.createElement('span');
   overlayIcon.className = 'material-symbols-rounded';
   overlayButton.append(overlayIcon);
 
+  const streamBadge = document.createElement('div');
+  streamBadge.className = 'streamStatusBadge';
+
   floatingButtons.append(soundButton, overlayButton);
-  stage.append(video, canvas, floatingButtons);
-
-  const readout = document.createElement('div');
-  readout.className = 'demo-readout';
-
-  const faceLine = document.createElement('p');
-  faceLine.className = 'vp-metrics';
-
-  const nailBiteLine = document.createElement('p');
-  nailBiteLine.className = 'vp-metrics';
-
-  const scoreLine = document.createElement('p');
-  scoreLine.className = 'vp-metrics';
-
-  const modelLine = document.createElement('p');
-  modelLine.className = 'vp-metrics';
-
-  const errorLine = document.createElement('p');
-  errorLine.className = 'vp-metrics';
-
-  readout.append(faceLine, nailBiteLine, scoreLine, modelLine, errorLine);
+  overlayUI.append(streamBadge, floatingButtons, stateOverlay);
+  viewportLayers.append(video, canvas, overlayUI);
+  viewportCard.append(viewportLayers);
 
   const privacyNote = document.createElement('p');
   privacyNote.className = 'demo-privacy';
   privacyNote.textContent = 'All processing runs in your browser. No frames are sent to a server.';
 
-  root.replaceChildren(title, controls, stage, readout, privacyNote);
+  page.append(title, viewportCard, privacyNote);
+  root.replaceChildren(page);
 
   const preview = new VideoPreviewBinder(camera, video);
   preview.attach();
@@ -186,16 +188,77 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     overlayButton.disabled = !isStreaming;
 
     soundIcon.textContent = soundEnabled ? 'volume_up' : 'volume_off';
-    const soundTitle = soundEnabled ? 'Disable sound cues' : 'Enable sound cues';
+    const soundTitle = soundEnabled ? 'Disable sound' : 'Enable sound';
     soundButton.title = soundTitle;
     soundButton.setAttribute('aria-label', soundTitle);
     soundButton.setAttribute('aria-pressed', String(soundEnabled));
 
     overlayIcon.textContent = overlayVisible ? 'visibility' : 'visibility_off';
-    const overlayTitle = overlayVisible ? 'Hide overlay drawing' : 'Show overlay drawing';
+    const overlayTitle = overlayVisible ? 'Hide overlay' : 'Show overlay';
     overlayButton.title = overlayTitle;
     overlayButton.setAttribute('aria-label', overlayTitle);
     overlayButton.setAttribute('aria-pressed', String(overlayVisible));
+  };
+
+  const updateStreamBadge = (): void => {
+    const isStreaming = camera.getState() === 'streaming';
+    streamBadge.hidden = !isStreaming;
+    if (!isStreaming) {
+      streamBadge.textContent = '';
+      streamBadge.dataset.level = 'unknown';
+      return;
+    }
+
+    let level: 'unknown' | 'ok' | 'warning' | 'danger' = 'unknown';
+    if (nailBiteResult.state === 'biting') {
+      level = 'danger';
+    } else if (nailBiteResult.state === 'not_biting') {
+      level = nailBiteResult.score01 >= 0.45 ? 'warning' : 'ok';
+    }
+
+    streamBadge.dataset.level = level;
+    streamBadge.textContent =
+      level === 'danger'
+        ? 'DANGER'
+        : level === 'warning'
+          ? 'WARNING'
+          : level === 'ok'
+            ? 'OK'
+            : 'UNKNOWN';
+  };
+
+  const updateViewportStateOverlay = (): void => {
+    const state = camera.getState();
+    const showOverlay = state !== 'streaming';
+    stateOverlay.hidden = !showOverlay;
+    if (!showOverlay) {
+      return;
+    }
+
+    stateOverlay.dataset.state = state === 'error' ? 'denied' : state;
+    stateSpinner.hidden = state !== 'requesting';
+    stateButton.hidden = state === 'requesting';
+    stateIcon.hidden = state === 'requesting';
+
+    if (state === 'requesting') {
+      stateTitle.textContent = 'Waiting for permission...';
+      stateText.textContent = 'Allow camera access in your browser to continue.';
+      stateButton.textContent = '';
+      return;
+    }
+
+    if (state === 'error') {
+      stateIcon.textContent = 'gpp_bad';
+      stateTitle.textContent = 'Camera permission denied';
+      stateText.textContent = 'Use the browser lock icon to allow camera access, then try again.';
+      stateButton.textContent = 'Try again';
+      return;
+    }
+
+    stateIcon.textContent = 'videocam';
+    stateTitle.textContent = 'Enable camera to start';
+    stateText.textContent = '';
+    stateButton.textContent = 'Enable camera';
   };
 
   const ensureAudioContext = (): AudioContext | null => {
@@ -224,16 +287,22 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     try {
       const now = ctx.currentTime;
       const oscillator = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
       const gain = ctx.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.value = 620 + score01 * 280;
+      oscillator.type = 'square';
+      overtone.type = 'triangle';
+      oscillator.frequency.value = 740 + score01 * 360;
+      overtone.frequency.value = 1120 + score01 * 420;
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.04, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
       oscillator.connect(gain);
+      overtone.connect(gain);
       gain.connect(ctx.destination);
       oscillator.start(now);
-      oscillator.stop(now + 0.09);
+      overtone.start(now + 0.01);
+      oscillator.stop(now + 0.14);
+      overtone.stop(now + 0.13);
     } catch {
       // Silent fallback for unsupported/blocked audio.
     }
@@ -253,27 +322,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     playCueBeep(nailBiteResult.score01);
   };
 
-  const updateReadout = (): void => {
-    const faceDetected = latest.face?.present ?? false;
-    faceLine.textContent = `Face detected: ${faceDetected ? 'yes' : 'no'}`;
-    nailBiteLine.textContent = `Nail-biting state: ${nailBiteResult.state}`;
-
-    const distanceNormText =
-      typeof nailBiteResult.distanceNorm === 'number' ? nailBiteResult.distanceNorm.toFixed(3) : 'n/a';
-    scoreLine.textContent = `Score: ${nailBiteResult.score01.toFixed(3)} (distanceNorm: ${distanceNormText})`;
-
-    if (modelStatus === 'loading') {
-      modelLine.textContent = 'Model status: loading models...';
-    } else if (modelStatus === 'ready') {
-      modelLine.textContent = 'Model status: ready';
-    } else if (modelStatus === 'error') {
-      modelLine.textContent = `Model status: error${modelErrorMessage ? ` (${modelErrorMessage})` : ''}`;
-    } else {
-      modelLine.textContent = 'Model status: ready';
-    }
-
-    const errorMessage = runtimeErrorMessage ?? cameraErrorMessage ?? 'none';
-    errorLine.textContent = `Error: ${errorMessage}`;
+  const updateUi = (): void => {
+    updateFloatingButtons();
+    updateViewportStateOverlay();
+    updateStreamBadge();
   };
 
   const renderOverlay = (metrics: ViewportMetrics | null): void => {
@@ -311,23 +363,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     ctx.strokeStyle = '#39ff88';
     ctx.fillStyle = '#39ff88';
     overlayRenderer.drawHands(latest.hand?.hands ?? []);
-    overlayRenderer.drawStats({
-      faceMs: latest.face?.latencyMs,
-      handMs: latest.hand?.latencyMs,
-    });
-    ctx.restore();
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-    ctx.fillRect(8 * metrics.dpr, 8 * metrics.dpr, 320 * metrics.dpr, 56 * metrics.dpr);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `${Math.max(12, Math.round(12 * metrics.dpr))}px monospace`;
-    ctx.fillText(`facePresent: ${String(latest.face?.present ?? false)}`, 16 * metrics.dpr, 28 * metrics.dpr);
-    ctx.fillText(
-      `nail-bite: ${nailBiteResult.state} (${nailBiteResult.score01.toFixed(2)})`,
-      16 * metrics.dpr,
-      48 * metrics.dpr,
-    );
     ctx.restore();
   };
 
@@ -348,7 +383,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     nailBiteDetector.reset();
     nailBiteResult = nailBiteDetector.getState();
     renderOverlay(viewportManager.getMetrics());
-    updateReadout();
+    updateUi();
   };
 
   const disposeDetectors = (): void => {
@@ -367,7 +402,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     if (faceDetector && handDetector) {
       modelStatus = 'ready';
       modelErrorMessage = null;
-      updateReadout();
+      updateUi();
       return;
     }
 
@@ -381,7 +416,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
     modelStatus = 'loading';
     modelErrorMessage = null;
-    updateReadout();
+    updateUi();
 
     modelsLoadPromise = Promise.all([nextFaceDetector.load(), nextHandDetector.load()])
       .then(() => {
@@ -401,7 +436,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       })
       .finally(() => {
         modelsLoadPromise = null;
-        updateReadout();
+        updateUi();
       });
 
     await modelsLoadPromise;
@@ -415,13 +450,13 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     const generation = loopGeneration + 1;
     loopGeneration = generation;
     runtimeErrorMessage = null;
-    updateReadout();
+    updateUi();
 
     try {
       await ensureModelsLoaded();
     } catch {
       detectionInput.checked = false;
-      updateReadout();
+      updateUi();
       return;
     }
 
@@ -476,11 +511,11 @@ export function mountDemoRoute(root: HTMLElement): () => void {
           }
 
           renderOverlay(viewportManager.getMetrics());
-          updateReadout();
+          updateUi();
         })
         .catch((error: unknown) => {
           runtimeErrorMessage = `inference tick failed - ${error instanceof Error ? error.message : String(error)}`;
-          updateReadout();
+          updateUi();
         })
         .finally(() => {
           inFlight = false;
@@ -496,11 +531,17 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const syncControlsForState = (): void => {
     const state = camera.getState();
     const isStreaming = state === 'streaming';
-    startButton.hidden = isStreaming;
-    startButton.disabled = state === 'requesting';
-    stopButton.disabled = !isStreaming;
     detectionInput.disabled = !isStreaming;
-    updateFloatingButtons();
+
+    if (isStreaming && !detectionInput.checked) {
+      detectionInput.checked = true;
+      void startInferenceLoop();
+    } else if (!isStreaming && detectionInput.checked) {
+      detectionInput.checked = false;
+      stopInferenceLoop();
+    }
+
+    updateUi();
   };
 
   const unsubscribeState = camera.onStateChange((state) => {
@@ -509,11 +550,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       overlayVisible = true;
       lastBeepAtMs = -Infinity;
       updateFloatingButtons();
-    }
-
-    if (state !== 'streaming' && detectionInput.checked) {
-      detectionInput.checked = false;
-      stopInferenceLoop();
     }
 
     if (state !== 'streaming') {
@@ -527,12 +563,11 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       cameraErrorMessage = null;
     }
     syncControlsForState();
-    updateReadout();
   });
 
   const unsubscribeError = camera.onError((error: CameraServiceError) => {
     cameraErrorMessage = `${error.code} - ${error.message}`;
-    updateReadout();
+    updateUi();
   });
 
   const unsubscribeMetrics = viewportManager.onChange((metrics) => {
@@ -541,7 +576,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   const handleStartCamera = async (): Promise<void> => {
     cameraErrorMessage = null;
-    updateReadout();
+    updateUi();
     try {
       await camera.start({ facingMode: 'user', audio: false });
       if (!faceDetector && !handDetector && !modelsLoadPromise) {
@@ -550,22 +585,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     } catch {
       // surfaced via onError callback
     }
-  };
-
-  const handleStopCamera = (): void => {
-    detectionInput.checked = false;
-    stopInferenceLoop();
-    camera.stop();
-  };
-
-  const handleDetectionToggle = async (): Promise<void> => {
-    if (!detectionInput.checked) {
-      stopInferenceLoop();
-      return;
-    }
-
-    runtimeErrorMessage = null;
-    await startInferenceLoop();
   };
 
   const handleSoundToggle = (): void => {
@@ -580,7 +599,12 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const handleOverlayToggle = (): void => {
     overlayVisible = !overlayVisible;
     updateFloatingButtons();
+    // Badge stays visible because this toggle only suppresses canvas drawing.
     renderOverlay(viewportManager.getMetrics());
+  };
+
+  const handleStateAction = (): void => {
+    void handleStartCamera();
   };
 
   const handlePageHide = (): void => {
@@ -595,21 +619,16 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     audioContext = null;
   };
 
-  startButton.addEventListener('click', handleStartCamera);
-  stopButton.addEventListener('click', handleStopCamera);
-  detectionInput.addEventListener('change', handleDetectionToggle);
+  stateButton.addEventListener('click', handleStateAction);
   soundButton.addEventListener('click', handleSoundToggle);
   overlayButton.addEventListener('click', handleOverlayToggle);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
-  updateFloatingButtons();
-  updateReadout();
+  updateUi();
 
   return () => {
-    startButton.removeEventListener('click', handleStartCamera);
-    stopButton.removeEventListener('click', handleStopCamera);
-    detectionInput.removeEventListener('change', handleDetectionToggle);
+    stateButton.removeEventListener('click', handleStateAction);
     soundButton.removeEventListener('click', handleSoundToggle);
     overlayButton.removeEventListener('click', handleOverlayToggle);
     window.removeEventListener('pagehide', handlePageHide);

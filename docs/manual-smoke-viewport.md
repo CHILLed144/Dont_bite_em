@@ -53,6 +53,20 @@
   - Turn away or hide the face; after the face grace window, `handRuns` should stop increasing.
   - Toggle `Hand detector: TFJS` on/off repeatedly while inference is running.
   - Confirm there are no duplicate inference loops, no stuck camera, and no persistent overlay artifacts.
+- Nail-bite detector (debug-only):
+  - Open `Debug` route and stay on `ViewportDebug`.
+  - Click `Start`.
+  - Set `Mode` to `TFJS Face`.
+  - Enable `Inference`.
+  - Toggle `Hand detector: TFJS` on.
+  - Toggle `Nail-bite overlay` on.
+  - Bring hand near mouth; verify `Nail-bite` state changes to `biting` with higher `score01`.
+  - Move hand away; verify it returns to `not_biting` without rapid threshold chatter.
+  - Click `Calibrate neutral (2s)` and keep hands away from mouth until capture completes.
+  - Click `Calibrate biting (2s)` and keep hand near mouth until capture completes.
+  - Verify displayed `enter/exit` thresholds update and remain `enter < exit`.
+  - Turn away or hide face; after grace, hand updates stop and nail-bite output becomes `unknown` or `not_biting` depending on mouth/hand availability.
+  - Toggle `Inference`, `Mode`, and `Nail-bite overlay` repeatedly; verify no duplicated loops and no stuck camera.
 
 ## Cleanup
 - Click `Stop` and confirm stream stops.

@@ -17,14 +17,18 @@ import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager'
 import { createFakeOverlayController } from './fakeOverlayController';
 import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
 import { TfjsHandDetector } from '../../ml/TfjsHandDetector';
+import { createNailBiteDetector, type NailBiteResult } from '../nailBite/NailBiteDetector';
 import type {
   FaceDetection,
+  FaceInferenceSnapshot,
   FaceDetectionResult,
+  HandInferenceSnapshot,
   HandDetection,
   HandDetectionResult,
-} from '../../contracts/detections';
+} from '../../contracts';
 
 type InferenceMode = 'fake' | 'tfjs-face';
+type ActiveCalibration = { mode: 'neutral' | 'active'; endAtMs: number };
 
 class NoopHandDetector implements HandDetector {
   async detect(_frame: VideoFrameSource): Promise<HandDetectionResult> {
@@ -135,6 +139,46 @@ function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics):
   });
 
   ctx.restore();
+}
+
+function selectPrimaryFace(faces: FaceDetection[]): FaceDetection | undefined {
+  if (faces.length === 0) {
+    return undefined;
+  }
+
+  const scoredFaces = faces.filter((face) => typeof face.score === 'number');
+  if (scoredFaces.length === 0) {
+    return faces[0];
+  }
+
+  return scoredFaces.reduce((best, face) => ((face.score ?? 0) > (best.score ?? 0) ? face : best), scoredFaces[0]);
+}
+
+function toPrimaryFaceSnapshot(
+  face: InferenceControllerLatest['face'] | undefined,
+  nowMs: number,
+): FaceInferenceSnapshot {
+  if (!face) {
+    return { present: false, faces: [], ranAtMs: nowMs, latencyMs: 0 };
+  }
+
+  const primary = selectPrimaryFace(face.faces);
+  return {
+    present: face.present && Boolean(primary),
+    faces: primary ? [primary] : [],
+    ranAtMs: face.ranAtMs,
+    latencyMs: face.latencyMs,
+  };
+}
+
+function toHandSnapshot(
+  hand: InferenceControllerLatest['hand'] | undefined,
+  nowMs: number,
+): HandInferenceSnapshot {
+  if (!hand || hand.ranAtMs !== nowMs) {
+    return { hands: [], ranAtMs: nowMs, latencyMs: 0 };
+  }
+  return hand;
 }
 
 class FakeFaceDetector implements FaceDetector {
@@ -296,6 +340,13 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   handTfjsInput.checked = false;
   handTfjsLabel.append(handTfjsInput, document.createTextNode(' Hand detector: TFJS'));
 
+  const nailBiteOverlayLabel = document.createElement('label');
+  nailBiteOverlayLabel.className = 'vp-toggle';
+  const nailBiteOverlayInput = document.createElement('input');
+  nailBiteOverlayInput.type = 'checkbox';
+  nailBiteOverlayInput.checked = false;
+  nailBiteOverlayLabel.append(nailBiteOverlayInput, document.createTextNode(' Nail-bite overlay'));
+
   controls.append(
     startButton,
     stopButton,
@@ -305,6 +356,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     modeLabel,
     simulateFaceLabel,
     handTfjsLabel,
+    nailBiteOverlayLabel,
   );
 
   const stateLine = document.createElement('p');
@@ -338,7 +390,40 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   inferenceLine.className = 'vp-metrics';
   inferenceLine.textContent = 'Inference: off';
 
-  root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine, inferenceLine);
+  const nailBitePanel = document.createElement('div');
+  nailBitePanel.className = 'vp-metrics';
+
+  const nailBiteStateLine = document.createElement('p');
+  nailBiteStateLine.textContent = 'Nail-bite: state=unknown score01=0.000 distanceNorm=n/a';
+
+  const nailBiteThresholdLine = document.createElement('p');
+  nailBiteThresholdLine.textContent = 'Nail-bite thresholds: enter=0.350 exit=0.450';
+
+  const calibrationControls = document.createElement('div');
+  calibrationControls.className = 'vp-controls';
+  const calibrateNeutralButton = document.createElement('button');
+  calibrateNeutralButton.type = 'button';
+  calibrateNeutralButton.textContent = 'Calibrate neutral (2s)';
+  const calibrateBitingButton = document.createElement('button');
+  calibrateBitingButton.type = 'button';
+  calibrateBitingButton.textContent = 'Calibrate biting (2s)';
+  calibrationControls.append(calibrateNeutralButton, calibrateBitingButton);
+
+  const calibrationLine = document.createElement('p');
+  calibrationLine.textContent = 'Calibration: idle';
+
+  const nailBiteHintLine = document.createElement('p');
+  nailBiteHintLine.textContent = '';
+
+  nailBitePanel.append(
+    nailBiteStateLine,
+    nailBiteThresholdLine,
+    calibrationControls,
+    calibrationLine,
+    nailBiteHintLine,
+  );
+
+  root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine, inferenceLine, nailBitePanel);
 
   const preview = new VideoPreviewBinder(camera, video);
   preview.attach();
@@ -372,6 +457,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   let handRuns = 0;
   let lastFaceRanAtMs: number | null = null;
   let lastHandRanAtMs: number | null = null;
+  const nailBiteDetector = createNailBiteDetector();
+  let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
+  let activeCalibration: ActiveCalibration | null = null;
 
   const syncControlsForState = (): void => {
     const state = camera.getState();
@@ -407,6 +495,42 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       `lastHandLatencyMs=${typeof handLatency === 'number' ? handLatency.toFixed(1) : 'n/a'}`;
   };
 
+  const updateNailBiteReadout = (nowMs: number, latest?: InferenceControllerLatest): void => {
+    if (activeCalibration && nowMs >= activeCalibration.endAtMs) {
+      activeCalibration = null;
+    }
+    if (activeCalibration && nailBiteResult.debug?.inCalibration === false) {
+      activeCalibration = null;
+    }
+
+    nailBiteStateLine.textContent =
+      `Nail-bite: state=${nailBiteResult.state} ` +
+      `score01=${nailBiteResult.score01.toFixed(3)} ` +
+      `distanceNorm=${typeof nailBiteResult.distanceNorm === 'number' ? nailBiteResult.distanceNorm.toFixed(3) : 'n/a'}`;
+    nailBiteThresholdLine.textContent =
+      `Nail-bite thresholds: enter=${nailBiteResult.thresholds.enter.toFixed(3)} ` +
+      `exit=${nailBiteResult.thresholds.exit.toFixed(3)}`;
+
+    if (activeCalibration) {
+      const remainingMs = Math.max(0, activeCalibration.endAtMs - nowMs);
+      calibrationLine.textContent = `Calibration: capturing ${activeCalibration.mode} (${Math.ceil(remainingMs)}ms remaining)`;
+    } else {
+      calibrationLine.textContent = 'Calibration: idle';
+    }
+
+    const inferenceOn = inferenceInput.checked;
+    const calibrationLocked = activeCalibration !== null;
+    calibrateNeutralButton.disabled = !inferenceOn || calibrationLocked;
+    calibrateBitingButton.disabled = !inferenceOn || calibrationLocked;
+
+    const faceCount = latest?.face?.faces.length ?? 0;
+    if (nailBiteResult.state === 'unknown' && faceCount > 0) {
+      nailBiteHintLine.textContent = 'Hint: mouth keypoint missing';
+    } else {
+      nailBiteHintLine.textContent = '';
+    }
+  };
+
   const stopInferenceLoop = (opts?: { disposeTfjs?: boolean }): void => {
     const disposeTfjs = opts?.disposeTfjs ?? true;
     inferenceLoopGeneration += 1;
@@ -435,7 +559,11 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     }
   };
 
-  const renderInferenceOverlay = (metrics: ViewportMetrics, latest: InferenceControllerLatest): void => {
+  const renderInferenceOverlay = (
+    metrics: ViewportMetrics,
+    latest: InferenceControllerLatest,
+    showNailBiteOverlay: boolean,
+  ): void => {
     if (!ctx) {
       return;
     }
@@ -473,6 +601,36 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       handMs: latest.hand?.latencyMs,
     });
     ctx.restore();
+
+    if (showNailBiteOverlay) {
+      ctx.save();
+      const lineH = 16 * metrics.dpr;
+      const padding = 8 * metrics.dpr;
+      const badge = `nail-bite: ${nailBiteResult.state} (${nailBiteResult.score01.toFixed(2)})`;
+      const badgeW = 270 * metrics.dpr;
+      const badgeH = 36 * metrics.dpr;
+      const badgeX = metrics.canvasW - badgeW - 8 * metrics.dpr;
+      const badgeY = 8 * metrics.dpr;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `${Math.max(12, Math.round(12 * metrics.dpr))}px monospace`;
+      ctx.fillText(badge, badgeX + padding, badgeY + lineH + 2 * metrics.dpr);
+
+      const mouth = nailBiteResult.debug?.mouth;
+      const handPoint = nailBiteResult.debug?.handPoint;
+      if (mouth && handPoint) {
+        const mouthCanvas = transform.videoPxToCanvasPx(mouth);
+        const handCanvas = transform.videoPxToCanvasPx(handPoint);
+        ctx.strokeStyle = nailBiteResult.state === 'biting' ? '#ff3b30' : '#39ff88';
+        ctx.lineWidth = Math.max(2, metrics.dpr * 2);
+        ctx.beginPath();
+        ctx.moveTo(mouthCanvas.x, mouthCanvas.y);
+        ctx.lineTo(handCanvas.x, handCanvas.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.font = `${Math.max(12, Math.round(12 * metrics.dpr))}px monospace`;
@@ -631,11 +789,17 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           if (lastError) {
             errorLine.textContent = `Error: ${lastError.kind} detect failed - ${lastError.message}`;
           }
+
+          const primaryFaceSnap = toPrimaryFaceSnapshot(latest.face, nowMs);
+          const handSnap = toHandSnapshot(latest.hand, nowMs);
+          nailBiteResult = nailBiteDetector.update(nowMs, primaryFaceSnap, handSnap);
+
           const freshMetrics = viewportManager.getMetrics();
           if (freshMetrics) {
-            renderInferenceOverlay(freshMetrics, latest);
+            renderInferenceOverlay(freshMetrics, latest, nailBiteOverlayInput.checked);
           }
           updateInferenceReadout(latest);
+          updateNailBiteReadout(nowMs, latest);
         })
         .finally(() => {
           inferenceInFlight = false;
@@ -700,6 +864,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     fakeOverlayController.setEnabled(fakeOverlayInput.checked);
     renderFromMetrics(viewportManager.getMetrics());
     updateInferenceReadout();
+    updateNailBiteReadout(performance.now(), inferenceController?.getLatest());
   };
 
   const applyMirrorMode = (): void => {
@@ -728,6 +893,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       fakeOverlayController.setEnabled(fakeOverlayInput.checked);
       renderFromMetrics(viewportManager.getMetrics());
       updateInferenceReadout();
+      updateNailBiteReadout(performance.now(), inferenceController?.getLatest());
       return;
     }
 
@@ -752,6 +918,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   const handleSimulateFaceChange = (): void => {
     const latest = inferenceController?.getLatest();
     updateInferenceReadout(latest);
+    updateNailBiteReadout(performance.now(), latest);
   };
 
   const handleHandTfjsChange = async (): Promise<void> => {
@@ -775,6 +942,25 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     viewportManager.stop();
   };
 
+  const startCalibration = (mode: 'neutral' | 'active'): void => {
+    const nowMs = performance.now();
+    if (activeCalibration !== null || !inferenceInput.checked) {
+      updateNailBiteReadout(nowMs, inferenceController?.getLatest());
+      return;
+    }
+    nailBiteDetector.startCalibration(mode, nowMs, 2000);
+    activeCalibration = { mode, endAtMs: nowMs + 2000 };
+    updateNailBiteReadout(nowMs, inferenceController?.getLatest());
+  };
+
+  const handleCalibrateNeutral = (): void => {
+    startCalibration('neutral');
+  };
+
+  const handleCalibrateBiting = (): void => {
+    startCalibration('active');
+  };
+
   startButton.addEventListener('click', handleStartClick);
   stopButton.addEventListener('click', handleStopClick);
   mirrorInput.addEventListener('change', handleMirrorChange);
@@ -783,6 +969,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   modeSelect.addEventListener('change', handleModeChange);
   simulateFaceInput.addEventListener('change', handleSimulateFaceChange);
   handTfjsInput.addEventListener('change', handleHandTfjsChange);
+  calibrateNeutralButton.addEventListener('click', handleCalibrateNeutral);
+  calibrateBitingButton.addEventListener('click', handleCalibrateBiting);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
@@ -790,6 +978,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   applyMirrorMode();
   renderFromMetrics(viewportManager.getMetrics());
   updateInferenceReadout();
+  updateNailBiteReadout(performance.now(), inferenceController?.getLatest());
 
   return () => {
     startButton.removeEventListener('click', handleStartClick);
@@ -800,6 +989,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     modeSelect.removeEventListener('change', handleModeChange);
     simulateFaceInput.removeEventListener('change', handleSimulateFaceChange);
     handTfjsInput.removeEventListener('change', handleHandTfjsChange);
+    calibrateNeutralButton.removeEventListener('click', handleCalibrateNeutral);
+    calibrateBitingButton.removeEventListener('click', handleCalibrateBiting);
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();

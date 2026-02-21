@@ -125,9 +125,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const viewportManager = new ViewportManager({
     videoEl: video,
     canvasEl: canvas,
-    mirrorX: false,
+    mirrorX: true,
   });
   viewportManager.start();
+  video.style.transform = 'scaleX(-1)';
 
   const ctx = canvas.getContext('2d');
   const nailBiteDetector = createNailBiteDetector();

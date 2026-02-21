@@ -131,40 +131,42 @@ function pickMouthPoint(faceSnap: FaceInferenceSnapshot): { mouth?: { x: number;
   };
 }
 
-function isIndexTip(keypoint: KeypointVideoPx): boolean {
+function isFingertip(keypoint: KeypointVideoPx): boolean {
   const name = normalizeName(keypoint.name);
-  return name === 'index_finger_tip' || name === 'index_tip';
-}
-
-function isThumbTip(keypoint: KeypointVideoPx): boolean {
-  const name = normalizeName(keypoint.name);
-  return name === 'thumb_tip';
+  return (
+    name === 'thumb_tip' ||
+    name === 'index_finger_tip' ||
+    name === 'index_tip' ||
+    name === 'middle_finger_tip' ||
+    name === 'middle_tip' ||
+    name === 'ring_finger_tip' ||
+    name === 'ring_tip' ||
+    name === 'pinky_finger_tip' ||
+    name === 'pinky_tip' ||
+    name === 'little_finger_tip' ||
+    name === 'little_tip'
+  );
 }
 
 function pickHandPoint(handSnap: HandInferenceSnapshot, mouth: { x: number; y: number }): { x: number; y: number } | undefined {
+  const fingertipCandidates: KeypointVideoPx[] = [];
   const allKeypoints: KeypointVideoPx[] = [];
 
   for (const hand of handSnap.hands) {
-    const indexTip = hand.keypoints.find(isIndexTip);
-    const thumbTip = hand.keypoints.find(isThumbTip);
-    if (indexTip && thumbTip) {
-      return {
-        x: (indexTip.x + thumbTip.x) / 2,
-        y: (indexTip.y + thumbTip.y) / 2,
-      };
-    }
+    fingertipCandidates.push(...hand.keypoints.filter(isFingertip));
     allKeypoints.push(...hand.keypoints);
   }
 
-  if (allKeypoints.length === 0) {
+  const candidates = fingertipCandidates.length > 0 ? fingertipCandidates : allKeypoints;
+  if (candidates.length === 0) {
     return undefined;
   }
 
-  let nearest = allKeypoints[0];
+  let nearest = candidates[0];
   let nearestDistance = distance(mouth, nearest);
 
-  for (let i = 1; i < allKeypoints.length; i += 1) {
-    const candidate = allKeypoints[i];
+  for (let i = 1; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
     const candidateDistance = distance(mouth, candidate);
     if (candidateDistance < nearestDistance) {
       nearest = candidate;

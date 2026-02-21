@@ -70,7 +70,7 @@ describe('createNailBiteDetector', () => {
     expect(result.distanceNorm).toBeUndefined();
   });
 
-  it('prefers named fingertip points and falls back to nearest keypoint', () => {
+  it('prefers closest named fingertip and falls back to nearest keypoint', () => {
     const detector = createNailBiteDetector({ alpha: 1 });
 
     const preferred = detector.update(
@@ -78,8 +78,9 @@ describe('createNailBiteDetector', () => {
       makeFaceSnapshot({ x: 100, y: 100 }),
       makeHandSnapshot([
         { x: 100, y: 102, name: 'wrist' },
+        { x: 101, y: 100, name: 'middle_finger_tip' },
         { x: 110, y: 100, name: 'index_tip' },
-        { x: 90, y: 100, name: 'thumb_tip' },
+        { x: 250, y: 100, name: 'thumb_tip' },
       ]),
     );
 
@@ -92,8 +93,8 @@ describe('createNailBiteDetector', () => {
       ]),
     );
 
-    expect(preferred.distanceNorm).toBeCloseTo(0, 6);
-    expect(preferred.debug?.handPoint).toEqual({ x: 100, y: 100 });
+    expect(preferred.distanceNorm).toBeCloseTo(0.01, 6);
+    expect(preferred.debug?.handPoint).toEqual({ x: 101, y: 100 });
     expect(fallback.distanceNorm).toBeCloseTo(0.02, 6);
     expect(fallback.debug?.handPoint).toEqual({ x: 102, y: 100 });
   });

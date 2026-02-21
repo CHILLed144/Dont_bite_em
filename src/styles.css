@@ -117,3 +117,13 @@ button:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #9fc0e7;
 }
+
+.demo-readout {
+  margin-top: 12px;
+}
+
+.demo-privacy {
+  margin-top: 10px;
+  color: #c4d9f3;
+  font-size: 0.92rem;
+}

@@ -10,6 +10,7 @@ Use it as a quick pass/fail runbook, then follow module checklists for deeper co
 3. Permission denial shows a clear error and recovery path.
 
 Detailed camera procedure: `docs/manual-smoke-camera.md`
+Detailed demo procedure: `docs/manual-smoke-demo.md`
 
 ## Overlay Alignment (Later)
 

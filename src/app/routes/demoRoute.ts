@@ -16,6 +16,10 @@ import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 
 type ModelStatus = 'idle' | 'loading' | 'ready' | 'error';
+type WebkitWindow = Window &
+  typeof globalThis & {
+    webkitAudioContext?: typeof AudioContext;
+  };
 
 function selectPrimaryFace(faces: FaceDetection[]): FaceDetection | undefined {
   if (faces.length === 0) {
@@ -91,7 +95,26 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const canvas = document.createElement('canvas');
   canvas.className = 'vp-canvas';
 
-  stage.append(video, canvas);
+  const floatingButtons = document.createElement('div');
+  floatingButtons.className = 'vp-fab-layer';
+  floatingButtons.hidden = true;
+
+  const soundButton = document.createElement('button');
+  soundButton.type = 'button';
+  soundButton.className = 'vp-fab vp-fab-sound';
+  const soundIcon = document.createElement('span');
+  soundIcon.className = 'material-symbols-rounded';
+  soundButton.append(soundIcon);
+
+  const overlayButton = document.createElement('button');
+  overlayButton.type = 'button';
+  overlayButton.className = 'vp-fab vp-fab-overlay';
+  const overlayIcon = document.createElement('span');
+  overlayIcon.className = 'material-symbols-rounded';
+  overlayButton.append(overlayIcon);
+
+  floatingButtons.append(soundButton, overlayButton);
+  stage.append(video, canvas, floatingButtons);
 
   const readout = document.createElement('div');
   readout.className = 'demo-readout';
@@ -139,10 +162,14 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let modelErrorMessage: string | null = null;
   let runtimeErrorMessage: string | null = null;
   let cameraErrorMessage: string | null = null;
+  let overlayVisible = true;
+  let soundEnabled = false;
 
   let rafId: number | null = null;
   let inFlight = false;
   let loopGeneration = 0;
+  let audioContext: AudioContext | null = null;
+  let lastBeepAtMs = -Infinity;
 
   let overlayRenderer: OverlayRenderer | null = null;
   let scheduler: InferenceScheduler | null = null;
@@ -150,6 +177,81 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let faceDetector: TfjsFaceDetector | null = null;
   let handDetector: TfjsHandDetector | null = null;
   let modelsLoadPromise: Promise<void> | null = null;
+  const MIN_BEEP_INTERVAL_MS = 250;
+
+  const updateFloatingButtons = (): void => {
+    const isStreaming = camera.getState() === 'streaming';
+    floatingButtons.hidden = !isStreaming;
+    soundButton.disabled = !isStreaming;
+    overlayButton.disabled = !isStreaming;
+
+    soundIcon.textContent = soundEnabled ? 'volume_up' : 'volume_off';
+    const soundTitle = soundEnabled ? 'Disable sound cues' : 'Enable sound cues';
+    soundButton.title = soundTitle;
+    soundButton.setAttribute('aria-label', soundTitle);
+    soundButton.setAttribute('aria-pressed', String(soundEnabled));
+
+    overlayIcon.textContent = overlayVisible ? 'visibility' : 'visibility_off';
+    const overlayTitle = overlayVisible ? 'Hide overlay drawing' : 'Show overlay drawing';
+    overlayButton.title = overlayTitle;
+    overlayButton.setAttribute('aria-label', overlayTitle);
+    overlayButton.setAttribute('aria-pressed', String(overlayVisible));
+  };
+
+  const ensureAudioContext = (): AudioContext | null => {
+    const AudioContextCtor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
+    if (!AudioContextCtor) {
+      return null;
+    }
+
+    if (!audioContext || audioContext.state === 'closed') {
+      audioContext = new AudioContextCtor();
+    }
+
+    if (audioContext.state === 'suspended') {
+      void audioContext.resume().catch(() => undefined);
+    }
+
+    return audioContext;
+  };
+
+  const playCueBeep = (score01: number): void => {
+    const ctx = ensureAudioContext();
+    if (!ctx) {
+      return;
+    }
+
+    try {
+      const now = ctx.currentTime;
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 620 + score01 * 280;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.04, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start(now);
+      oscillator.stop(now + 0.09);
+    } catch {
+      // Silent fallback for unsupported/blocked audio.
+    }
+  };
+
+  const maybePlayBitingCue = (nowMs: number): void => {
+    if (!soundEnabled || nailBiteResult.state !== 'biting') {
+      return;
+    }
+
+    const intervalMs = Math.max(MIN_BEEP_INTERVAL_MS, 750 - nailBiteResult.score01 * 500);
+    if (nowMs - lastBeepAtMs < intervalMs) {
+      return;
+    }
+
+    lastBeepAtMs = nowMs;
+    playCueBeep(nailBiteResult.score01);
+  };
 
   const updateReadout = (): void => {
     const faceDetected = latest.face?.present ?? false;
@@ -179,7 +281,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       return;
     }
 
-    if (!metrics || !detectionInput.checked) {
+    if (!metrics || !detectionInput.checked || !overlayVisible) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
@@ -366,6 +468,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
           const faceSnap = toFaceSnapshot(latest.face, nowMs);
           const handSnap = toHandSnapshot(latest.hand, nowMs);
           nailBiteResult = nailBiteDetector.update(nowMs, faceSnap, handSnap);
+          maybePlayBitingCue(nowMs);
 
           const lastError = latest.errors[latest.errors.length - 1];
           if (lastError) {
@@ -397,13 +500,29 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     startButton.disabled = state === 'requesting';
     stopButton.disabled = !isStreaming;
     detectionInput.disabled = !isStreaming;
+    updateFloatingButtons();
   };
 
   const unsubscribeState = camera.onStateChange((state) => {
+    if (state === 'streaming') {
+      soundEnabled = false;
+      overlayVisible = true;
+      lastBeepAtMs = -Infinity;
+      updateFloatingButtons();
+    }
+
     if (state !== 'streaming' && detectionInput.checked) {
       detectionInput.checked = false;
       stopInferenceLoop();
     }
+
+    if (state !== 'streaming') {
+      soundEnabled = false;
+      overlayVisible = true;
+      lastBeepAtMs = -Infinity;
+      updateFloatingButtons();
+    }
+
     if (state !== 'error') {
       cameraErrorMessage = null;
     }
@@ -449,26 +568,50 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     await startInferenceLoop();
   };
 
+  const handleSoundToggle = (): void => {
+    soundEnabled = !soundEnabled;
+    lastBeepAtMs = -Infinity;
+    if (soundEnabled) {
+      ensureAudioContext();
+    }
+    updateFloatingButtons();
+  };
+
+  const handleOverlayToggle = (): void => {
+    overlayVisible = !overlayVisible;
+    updateFloatingButtons();
+    renderOverlay(viewportManager.getMetrics());
+  };
+
   const handlePageHide = (): void => {
     stopInferenceLoop();
     disposeDetectors();
     preview.detach();
     camera.stop();
     viewportManager.stop();
+    if (audioContext && audioContext.state !== 'closed') {
+      void audioContext.close().catch(() => undefined);
+    }
+    audioContext = null;
   };
 
   startButton.addEventListener('click', handleStartCamera);
   stopButton.addEventListener('click', handleStopCamera);
   detectionInput.addEventListener('change', handleDetectionToggle);
+  soundButton.addEventListener('click', handleSoundToggle);
+  overlayButton.addEventListener('click', handleOverlayToggle);
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
+  updateFloatingButtons();
   updateReadout();
 
   return () => {
     startButton.removeEventListener('click', handleStartCamera);
     stopButton.removeEventListener('click', handleStopCamera);
     detectionInput.removeEventListener('change', handleDetectionToggle);
+    soundButton.removeEventListener('click', handleSoundToggle);
+    overlayButton.removeEventListener('click', handleOverlayToggle);
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();
@@ -480,6 +623,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     viewportManager.stop();
     preview.detach();
     camera.stop();
+    if (audioContext && audioContext.state !== 'closed') {
+      void audioContext.close().catch(() => undefined);
+    }
+    audioContext = null;
     root.replaceChildren();
   };
 }

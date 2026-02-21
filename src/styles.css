@@ -90,6 +90,7 @@ button:disabled {
 .vp-stage {
   position: relative;
   width: min(92vw, 960px);
+  aspect-ratio: 16 / 9;
   border: 1px solid #243447;
   border-radius: 8px;
   overflow: hidden;
@@ -100,7 +101,8 @@ button:disabled {
 .vp-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: contain;
 }
 
 .vp-video {
@@ -111,6 +113,51 @@ button:disabled {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+.vp-fab-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vp-fab {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(186, 214, 246, 0.5);
+  background: rgba(10, 18, 28, 0.66);
+  color: #e8f0ff;
+  pointer-events: auto;
+}
+
+.vp-fab:hover {
+  background: rgba(19, 32, 51, 0.88);
+}
+
+.vp-fab:focus-visible {
+  outline: 2px solid #9ec6ff;
+  outline-offset: 2px;
+}
+
+.vp-fab-sound {
+  left: 12px;
+  bottom: 12px;
+}
+
+.vp-fab-overlay {
+  top: 12px;
+  right: 12px;
+}
+
+.material-symbols-rounded {
+  font-size: 22px;
+  line-height: 1;
 }
 
 .vp-metrics {

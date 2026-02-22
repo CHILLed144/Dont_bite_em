@@ -1,1 +1,1 @@
-export type VideoFrameSource = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap | OffscreenCanvas;
+export type VideoFrameSource = HTMLVideoElement;

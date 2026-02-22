@@ -1,9 +1,8 @@
 import type {
-  FaceDetection,
-  FaceInferenceSnapshot,
-  HandInferenceSnapshot,
   InferenceSnapshot,
 } from '../../contracts';
+import { createDemoRouteDom } from './demo/dom';
+import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
 import { TfjsHandDetector } from '../../ml/TfjsHandDetector';
@@ -21,127 +20,27 @@ type WebkitWindow = Window &
     webkitAudioContext?: typeof AudioContext;
   };
 
-function selectPrimaryFace(faces: FaceDetection[]): FaceDetection | undefined {
-  if (faces.length === 0) {
-    return undefined;
-  }
-
-  const scoredFaces = faces.filter((face) => typeof face.score === 'number');
-  if (scoredFaces.length === 0) {
-    return faces[0];
-  }
-
-  return scoredFaces.reduce((best, face) => ((face.score ?? 0) > (best.score ?? 0) ? face : best), scoredFaces[0]);
-}
-
-function toFaceSnapshot(face: InferenceSnapshot['face'] | undefined, nowMs: number): FaceInferenceSnapshot {
-  if (!face) {
-    return { present: false, faces: [], ranAtMs: nowMs, latencyMs: 0 };
-  }
-
-  const primary = selectPrimaryFace(face.faces);
-  return {
-    present: face.present && Boolean(primary),
-    faces: primary ? [primary] : [],
-    ranAtMs: face.ranAtMs,
-    latencyMs: face.latencyMs,
-  };
-}
-
-function toHandSnapshot(hand: InferenceSnapshot['hand'] | undefined, nowMs: number): HandInferenceSnapshot {
-  if (!hand) {
-    return { hands: [], ranAtMs: nowMs, latencyMs: 0 };
-  }
-
-  return hand;
-}
-
 export function mountDemoRoute(root: HTMLElement): () => void {
   const camera = new CameraService();
 
-  const page = document.createElement('div');
-  page.className = 'demoPage';
-
-  const title = document.createElement('pre');
-  title.className = 'demoTitle';
-  title.textContent = "DON'T BITE EM!!";
-
-  const viewportCard = document.createElement('section');
-  viewportCard.className = 'viewportCard';
-
-  const viewportLayers = document.createElement('div');
-  viewportLayers.className = 'viewportLayers';
-
-  const detectionInput = document.createElement('input');
-  detectionInput.type = 'checkbox';
-  detectionInput.checked = false;
-  detectionInput.disabled = true;
-
-  const video = document.createElement('video');
-  video.autoplay = false;
-  video.playsInline = true;
-  video.muted = true;
-  video.className = 'viewportVideo';
-
-  const canvas = document.createElement('canvas');
-  canvas.className = 'viewportCanvas';
-
-  const overlayUI = document.createElement('div');
-  overlayUI.className = 'viewportOverlayUI';
-
-  const stateOverlay = document.createElement('div');
-  stateOverlay.className = 'viewportStateOverlay';
-
-  const stateIcon = document.createElement('span');
-  stateIcon.className = 'material-symbols-rounded viewportStateIcon';
-
-  const stateTitle = document.createElement('p');
-  stateTitle.className = 'viewportStateTitle';
-
-  const stateText = document.createElement('p');
-  stateText.className = 'viewportStateText';
-
-  const stateSpinner = document.createElement('div');
-  stateSpinner.className = 'viewportSpinner';
-  stateSpinner.setAttribute('aria-hidden', 'true');
-
-  const stateButton = document.createElement('button');
-  stateButton.type = 'button';
-  stateButton.className = 'viewportStateButton';
-
-  stateOverlay.append(stateSpinner, stateIcon, stateTitle, stateText, stateButton);
-
-  const floatingButtons = document.createElement('div');
-  floatingButtons.className = 'floatingButtons';
-  floatingButtons.hidden = true;
-
-  const soundButton = document.createElement('button');
-  soundButton.type = 'button';
-  soundButton.className = 'floatingButton floatingButtonSound';
-  const soundIcon = document.createElement('span');
-  soundIcon.className = 'material-symbols-rounded';
-  soundButton.append(soundIcon);
-
-  const overlayButton = document.createElement('button');
-  overlayButton.type = 'button';
-  overlayButton.className = 'floatingButton floatingButtonOverlay';
-  const overlayIcon = document.createElement('span');
-  overlayIcon.className = 'material-symbols-rounded';
-  overlayButton.append(overlayIcon);
-
-  const streamBadge = document.createElement('div');
-  streamBadge.className = 'streamStatusBadge';
-
-  floatingButtons.append(soundButton, overlayButton);
-  overlayUI.append(streamBadge, floatingButtons, stateOverlay);
-  viewportLayers.append(video, canvas, overlayUI);
-  viewportCard.append(viewportLayers);
-
-  const privacyNote = document.createElement('p');
-  privacyNote.className = 'demo-privacy';
-  privacyNote.textContent = 'All processing runs in your browser. No frames are sent to a server.';
-
-  page.append(title, viewportCard, privacyNote);
+  const {
+    page,
+    detectionInput,
+    video,
+    canvas,
+    stateOverlay,
+    stateIcon,
+    stateTitle,
+    stateText,
+    stateSpinner,
+    stateButton,
+    floatingButtons,
+    soundButton,
+    soundIcon,
+    overlayButton,
+    overlayIcon,
+    streamBadge,
+  } = createDemoRouteDom();
   root.replaceChildren(page);
 
   const preview = new VideoPreviewBinder(camera, video);

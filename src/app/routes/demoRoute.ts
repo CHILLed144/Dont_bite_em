@@ -2,17 +2,14 @@ import type {
   InferenceSnapshot,
 } from '../../contracts';
 import { createDemoRouteDom } from './demo/dom';
-import {
-  createDemoInferenceLoop,
-  type ModelStatus,
-} from './demo/inferenceLoop';
+import { createDemoInferenceLoop } from './demo/inferenceLoop';
 import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
 import { createDemoAudioCue } from './demo/audioCue';
 import { createDemoUiState } from './demo/uiState';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
-import { CameraService, type CameraServiceError } from '../../services/cameraService';
+import { CameraService } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 
@@ -55,10 +52,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   let latest: InferenceSnapshot = { errors: [] };
   let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
-  let modelStatus: ModelStatus = 'idle';
-  let modelErrorMessage: string | null = null;
-  let runtimeErrorMessage: string | null = null;
-  let cameraErrorMessage: string | null = null;
   let overlayVisible = true;
   let soundEnabled = false;
 
@@ -151,15 +144,8 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       renderOverlay(viewportManager.getMetrics());
       updateUi();
     },
-    onRuntimeErrorChange: (message) => {
-      runtimeErrorMessage = message;
-      updateUi();
-    },
-    onModelStatusChange: (status, errorMessage) => {
-      modelStatus = status;
-      modelErrorMessage = errorMessage;
-      updateUi();
-    },
+    onRuntimeErrorChange: () => undefined,
+    onModelStatusChange: () => undefined,
   });
 
   const stopInferenceLoop = (): void => {
@@ -206,15 +192,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       uiState.updateFloatingButtons();
     }
 
-    if (state !== 'error') {
-      cameraErrorMessage = null;
-    }
     syncControlsForState();
-  });
-
-  const unsubscribeError = camera.onError((error: CameraServiceError) => {
-    cameraErrorMessage = `${error.code} - ${error.message}`;
-    updateUi();
   });
 
   const unsubscribeMetrics = viewportManager.onChange((metrics) => {
@@ -222,7 +200,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   });
 
   const handleStartCamera = async (): Promise<void> => {
-    cameraErrorMessage = null;
     updateUi();
     try {
       await camera.start({ facingMode: 'user', audio: false });
@@ -276,7 +253,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();
-    unsubscribeError();
     unsubscribeMetrics();
 
     stopInferenceLoop();

@@ -7,6 +7,7 @@ import {
   type ModelStatus,
 } from './demo/inferenceLoop';
 import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
+import { createDemoUiState } from './demo/uiState';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
@@ -71,85 +72,29 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let overlayRenderer: OverlayRenderer | null = null;
   const MIN_BEEP_INTERVAL_MS = 250;
 
-  const updateFloatingButtons = (): void => {
-    const isStreaming = camera.getState() === 'streaming';
-    floatingButtons.hidden = !isStreaming;
-    soundButton.disabled = !isStreaming;
-    overlayButton.disabled = !isStreaming;
-
-    soundIcon.textContent = soundEnabled ? 'volume_up' : 'volume_off';
-    const soundTitle = soundEnabled ? 'Disable sound' : 'Enable sound';
-    soundButton.title = soundTitle;
-    soundButton.setAttribute('aria-label', soundTitle);
-    soundButton.setAttribute('aria-pressed', String(soundEnabled));
-
-    overlayIcon.textContent = overlayVisible ? 'visibility' : 'visibility_off';
-    const overlayTitle = overlayVisible ? 'Hide overlay' : 'Show overlay';
-    overlayButton.title = overlayTitle;
-    overlayButton.setAttribute('aria-label', overlayTitle);
-    overlayButton.setAttribute('aria-pressed', String(overlayVisible));
-  };
-
-  const updateStreamBadge = (): void => {
-    const isStreaming = camera.getState() === 'streaming';
-    streamBadge.hidden = !isStreaming;
-    if (!isStreaming) {
-      streamBadge.textContent = '';
-      streamBadge.dataset.level = 'unknown';
-      return;
-    }
-
-    let level: 'unknown' | 'ok' | 'warning' | 'danger' = 'unknown';
-    if (nailBiteResult.state === 'biting') {
-      level = 'danger';
-    } else if (nailBiteResult.state === 'not_biting') {
-      level = nailBiteResult.score01 >= 0.45 ? 'warning' : 'ok';
-    }
-
-    streamBadge.dataset.level = level;
-    streamBadge.textContent =
-      level === 'danger'
-        ? 'DANGER'
-        : level === 'warning'
-          ? 'WARNING'
-          : level === 'ok'
-            ? 'OK'
-            : 'UNKNOWN';
-  };
-
-  const updateViewportStateOverlay = (): void => {
-    const state = camera.getState();
-    const showOverlay = state !== 'streaming';
-    stateOverlay.hidden = !showOverlay;
-    if (!showOverlay) {
-      return;
-    }
-
-    stateOverlay.dataset.state = state === 'error' ? 'denied' : state;
-    stateSpinner.hidden = state !== 'requesting';
-    stateButton.hidden = state === 'requesting';
-    stateIcon.hidden = state === 'requesting';
-
-    if (state === 'requesting') {
-      stateTitle.textContent = 'Waiting for permission...';
-      stateText.textContent = 'Allow camera access in your browser to continue.';
-      stateButton.textContent = '';
-      return;
-    }
-
-    if (state === 'error') {
-      stateIcon.textContent = 'gpp_bad';
-      stateTitle.textContent = 'Camera permission denied';
-      stateText.textContent = 'Use the browser lock icon to allow camera access, then try again.';
-      stateButton.textContent = 'Try again';
-      return;
-    }
-
-    stateIcon.textContent = 'videocam';
-    stateTitle.textContent = 'Enable camera to start';
-    stateText.textContent = '';
-    stateButton.textContent = 'Enable camera';
-  };
+  const uiState = createDemoUiState({
+    dom: {
+      floatingButtons,
+      soundButton,
+      soundIcon,
+      overlayButton,
+      overlayIcon,
+      streamBadge,
+      stateOverlay,
+      stateIcon,
+      stateTitle,
+      stateText,
+      stateSpinner,
+      stateButton,
+    },
+    getCameraState: () => camera.getState(),
+    getSoundEnabled: () => soundEnabled,
+    getOverlayVisible: () => overlayVisible,
+    getStreamSignal: () => ({
+      state: nailBiteResult.state,
+      score01: nailBiteResult.score01,
+    }),
+  });
 
   const ensureAudioContext = (): AudioContext | null => {
     const AudioContextCtor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
@@ -212,11 +157,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     playCueBeep(nailBiteResult.score01);
   };
 
-  const updateUi = (): void => {
-    updateFloatingButtons();
-    updateViewportStateOverlay();
-    updateStreamBadge();
-  };
+  const updateUi = (): void => uiState.updateAll();
 
   const renderOverlay = (metrics: ViewportMetrics | null): void => {
     if (!ctx) {
@@ -315,14 +256,14 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       soundEnabled = false;
       overlayVisible = true;
       lastBeepAtMs = -Infinity;
-      updateFloatingButtons();
+      uiState.updateFloatingButtons();
     }
 
     if (state !== 'streaming') {
       soundEnabled = false;
       overlayVisible = true;
       lastBeepAtMs = -Infinity;
-      updateFloatingButtons();
+      uiState.updateFloatingButtons();
     }
 
     if (state !== 'error') {
@@ -357,12 +298,12 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     if (soundEnabled) {
       ensureAudioContext();
     }
-    updateFloatingButtons();
+    uiState.updateFloatingButtons();
   };
 
   const handleOverlayToggle = (): void => {
     overlayVisible = !overlayVisible;
-    updateFloatingButtons();
+    uiState.updateFloatingButtons();
     // Badge stays visible because this toggle only suppresses canvas drawing.
     renderOverlay(viewportManager.getMetrics());
   };

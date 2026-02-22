@@ -7,6 +7,7 @@ import {
   type ModelStatus,
 } from './demo/inferenceLoop';
 import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
+import { createDemoAudioCue } from './demo/audioCue';
 import { createDemoUiState } from './demo/uiState';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
@@ -14,11 +15,6 @@ import { createViewportTransform } from '../../render/ViewportTransform';
 import { CameraService, type CameraServiceError } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
-
-type WebkitWindow = Window &
-  typeof globalThis & {
-    webkitAudioContext?: typeof AudioContext;
-  };
 
 export function mountDemoRoute(root: HTMLElement): () => void {
   const camera = new CameraService();
@@ -66,11 +62,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let overlayVisible = true;
   let soundEnabled = false;
 
-  let audioContext: AudioContext | null = null;
-  let lastBeepAtMs = -Infinity;
-
   let overlayRenderer: OverlayRenderer | null = null;
-  const MIN_BEEP_INTERVAL_MS = 250;
 
   const uiState = createDemoUiState({
     dom: {
@@ -96,66 +88,14 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     }),
   });
 
-  const ensureAudioContext = (): AudioContext | null => {
-    const AudioContextCtor = globalThis.AudioContext ?? (globalThis as WebkitWindow).webkitAudioContext;
-    if (!AudioContextCtor) {
-      return null;
-    }
-
-    if (!audioContext || audioContext.state === 'closed') {
-      audioContext = new AudioContextCtor();
-    }
-
-    if (audioContext.state === 'suspended') {
-      void audioContext.resume().catch(() => undefined);
-    }
-
-    return audioContext;
-  };
-
-  const playCueBeep = (score01: number): void => {
-    const ctx = ensureAudioContext();
-    if (!ctx) {
-      return;
-    }
-
-    try {
-      const now = ctx.currentTime;
-      const oscillator = ctx.createOscillator();
-      const overtone = ctx.createOscillator();
-      const gain = ctx.createGain();
-      oscillator.type = 'square';
-      overtone.type = 'triangle';
-      oscillator.frequency.value = 740 + score01 * 360;
-      overtone.frequency.value = 1120 + score01 * 420;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.008);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
-      oscillator.connect(gain);
-      overtone.connect(gain);
-      gain.connect(ctx.destination);
-      oscillator.start(now);
-      overtone.start(now + 0.01);
-      oscillator.stop(now + 0.14);
-      overtone.stop(now + 0.13);
-    } catch {
-      // Silent fallback for unsupported/blocked audio.
-    }
-  };
-
-  const maybePlayBitingCue = (nowMs: number): void => {
-    if (!soundEnabled || nailBiteResult.state !== 'biting') {
-      return;
-    }
-
-    const intervalMs = Math.max(MIN_BEEP_INTERVAL_MS, 750 - nailBiteResult.score01 * 500);
-    if (nowMs - lastBeepAtMs < intervalMs) {
-      return;
-    }
-
-    lastBeepAtMs = nowMs;
-    playCueBeep(nailBiteResult.score01);
-  };
+  const audioCue = createDemoAudioCue({
+    getSoundEnabled: () => soundEnabled,
+    getBitingSignal: () => ({
+      state: nailBiteResult.state,
+      score01: nailBiteResult.score01,
+    }),
+    minIntervalMs: 250,
+  });
 
   const updateUi = (): void => uiState.updateAll();
 
@@ -207,7 +147,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       const faceSnap = toFaceSnapshot(latest.face, nowMs);
       const handSnap = toHandSnapshot(latest.hand, nowMs);
       nailBiteResult = nailBiteDetector.update(nowMs, faceSnap, handSnap);
-      maybePlayBitingCue(nowMs);
+      audioCue.maybePlay(nowMs);
       renderOverlay(viewportManager.getMetrics());
       updateUi();
     },
@@ -255,14 +195,14 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     if (state === 'streaming') {
       soundEnabled = false;
       overlayVisible = true;
-      lastBeepAtMs = -Infinity;
+      audioCue.resetCadence();
       uiState.updateFloatingButtons();
     }
 
     if (state !== 'streaming') {
       soundEnabled = false;
       overlayVisible = true;
-      lastBeepAtMs = -Infinity;
+      audioCue.resetCadence();
       uiState.updateFloatingButtons();
     }
 
@@ -294,9 +234,9 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   const handleSoundToggle = (): void => {
     soundEnabled = !soundEnabled;
-    lastBeepAtMs = -Infinity;
+    audioCue.resetCadence();
     if (soundEnabled) {
-      ensureAudioContext();
+      audioCue.prime();
     }
     uiState.updateFloatingButtons();
   };
@@ -318,10 +258,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     preview.detach();
     camera.stop();
     viewportManager.stop();
-    if (audioContext && audioContext.state !== 'closed') {
-      void audioContext.close().catch(() => undefined);
-    }
-    audioContext = null;
+    audioCue.dispose();
   };
 
   stateButton.addEventListener('click', handleStateAction);
@@ -347,10 +284,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     viewportManager.stop();
     preview.detach();
     camera.stop();
-    if (audioContext && audioContext.state !== 'closed') {
-      void audioContext.close().catch(() => undefined);
-    }
-    audioContext = null;
+    audioCue.dispose();
     root.replaceChildren();
   };
 }

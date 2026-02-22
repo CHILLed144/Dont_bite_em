@@ -9,7 +9,7 @@ import { createDemoUiState } from './demo/uiState';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
-import { CameraService } from '../../services/cameraService';
+import { CameraService, type CameraErrorCode } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 
@@ -54,8 +54,11 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
   let overlayVisible = true;
   let soundEnabled = false;
+  let lastCameraErrorCode: CameraErrorCode | null = null;
 
   let overlayRenderer: OverlayRenderer | null = null;
+  let cachedTransform: ReturnType<typeof createViewportTransform> | null = null;
+  let cachedTransformKey = '';
 
   const uiState = createDemoUiState({
     dom: {
@@ -73,6 +76,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       stateButton,
     },
     getCameraState: () => camera.getState(),
+    getCameraErrorCode: () => lastCameraErrorCode,
     getSoundEnabled: () => soundEnabled,
     getOverlayVisible: () => overlayVisible,
     getStreamSignal: () => ({
@@ -102,13 +106,26 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       return;
     }
 
-    const transform = createViewportTransform({
-      videoW: metrics.videoW,
-      videoH: metrics.videoH,
-      canvasW: metrics.canvasW,
-      canvasH: metrics.canvasH,
-      opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
-    });
+    const nextTransformKey = [
+      metrics.videoW,
+      metrics.videoH,
+      metrics.canvasW,
+      metrics.canvasH,
+      metrics.mirrorX ? 1 : 0,
+    ].join(':');
+
+    if (!cachedTransform || cachedTransformKey !== nextTransformKey) {
+      cachedTransform = createViewportTransform({
+        videoW: metrics.videoW,
+        videoH: metrics.videoH,
+        canvasW: metrics.canvasW,
+        canvasH: metrics.canvasH,
+        opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
+      });
+      cachedTransformKey = nextTransformKey;
+    }
+
+    const transform = cachedTransform;
 
     if (overlayRenderer) {
       overlayRenderer.setTransform(transform);
@@ -151,6 +168,8 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const stopInferenceLoop = (): void => {
     inferenceLoop.stop();
     overlayRenderer = null;
+    cachedTransform = null;
+    cachedTransformKey = '';
     latest = { errors: [] };
     nailBiteDetector.reset();
     nailBiteResult = nailBiteDetector.getState();
@@ -179,6 +198,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   const unsubscribeState = camera.onStateChange((state) => {
     if (state === 'streaming') {
+      lastCameraErrorCode = null;
       soundEnabled = false;
       overlayVisible = true;
       audioCue.resetCadence();
@@ -193,6 +213,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     }
 
     syncControlsForState();
+  });
+  const unsubscribeError = camera.onError((error) => {
+    lastCameraErrorCode = error.code;
+    updateUi();
   });
 
   const unsubscribeMetrics = viewportManager.onChange((metrics) => {
@@ -253,6 +277,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     window.removeEventListener('pagehide', handlePageHide);
 
     unsubscribeState();
+    unsubscribeError();
     unsubscribeMetrics();
 
     stopInferenceLoop();

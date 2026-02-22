@@ -287,6 +287,26 @@ describe('createInferenceController', () => {
     expect(scheduler.calls.markHandRun).toBe(0);
   });
 
+  it('caps error history to the latest 100 entries', async () => {
+    const scheduler = createFakeScheduler({ allowFace: true, allowHand: true });
+    const faceDetector = createFaceDetector({ throwMessage: 'face fail' });
+    const handDetector = createHandDetector({ throwMessage: 'hand fail' });
+    const controller = createInferenceController({
+      scheduler,
+      faceDetector,
+      handDetector,
+    });
+
+    for (let tick = 1; tick <= 60; tick += 1) {
+      await controller.tick(tick, createFrameStub());
+    }
+
+    const latest = controller.getLatest();
+    expect(latest.errors).toHaveLength(100);
+    expect(latest.errors[0]).toEqual({ kind: 'face', atMs: 11, message: 'face fail' });
+    expect(latest.errors[99]).toEqual({ kind: 'hand', atMs: 60, message: 'hand fail' });
+  });
+
   it('samples hand eligibility before face run and runs face first when both eligible', async () => {
     const events: string[] = [];
     const scheduler: InferenceSchedulerLike = {

@@ -32,6 +32,7 @@ type InferenceControllerDeps = {
   handDetector: HandDetector;
   getTimeMs?: () => number;
 };
+const MAX_ERROR_HISTORY = 100;
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -56,6 +57,18 @@ export function createInferenceController(deps: InferenceControllerDeps) {
     errors: [],
   };
 
+  function pushError(kind: 'face' | 'hand', nowMs: number, error: unknown): void {
+    latest.errors.push({
+      kind,
+      atMs: nowMs,
+      message: toErrorMessage(error),
+    });
+
+    if (latest.errors.length > MAX_ERROR_HISTORY) {
+      latest.errors.splice(0, latest.errors.length - MAX_ERROR_HISTORY);
+    }
+  }
+
   const taskRegistry: Record<
     InferenceTaskId,
     {
@@ -79,11 +92,7 @@ export function createInferenceController(deps: InferenceControllerDeps) {
             latencyMs: completedAtMs - startedAtMs,
           };
         } catch (error) {
-          latest.errors.push({
-            kind: 'face',
-            atMs: nowMs,
-            message: toErrorMessage(error),
-          });
+          pushError('face', nowMs, error);
         }
       },
     },
@@ -101,11 +110,7 @@ export function createInferenceController(deps: InferenceControllerDeps) {
             latencyMs: completedAtMs - startedAtMs,
           };
         } catch (error) {
-          latest.errors.push({
-            kind: 'hand',
-            atMs: nowMs,
-            message: toErrorMessage(error),
-          });
+          pushError('hand', nowMs, error);
         }
       },
     },

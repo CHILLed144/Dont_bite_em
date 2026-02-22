@@ -1,4 +1,4 @@
-import type { CameraState } from '../../../services/cameraService';
+import type { CameraErrorCode, CameraState } from '../../../services/cameraService';
 import type { DemoRouteDom } from './dom';
 
 type StreamSignal = {
@@ -23,6 +23,7 @@ type DemoUiStateDeps = {
     | 'stateButton'
   >;
   getCameraState: () => CameraState;
+  getCameraErrorCode: () => CameraErrorCode | null;
   getSoundEnabled: () => boolean;
   getOverlayVisible: () => boolean;
   getStreamSignal: () => StreamSignal;
@@ -32,6 +33,7 @@ export function createDemoUiState(deps: DemoUiStateDeps) {
   const {
     dom,
     getCameraState,
+    getCameraErrorCode,
     getSoundEnabled,
     getOverlayVisible,
     getStreamSignal,
@@ -95,7 +97,9 @@ export function createDemoUiState(deps: DemoUiStateDeps) {
       return;
     }
 
-    dom.stateOverlay.dataset.state = state === 'error' ? 'denied' : state;
+    const errorCode = getCameraErrorCode();
+    const isPermissionDenied = errorCode === 'PERMISSION_DENIED';
+    dom.stateOverlay.dataset.state = state === 'error' ? (isPermissionDenied ? 'denied' : 'error') : state;
     dom.stateSpinner.hidden = state !== 'requesting';
     dom.stateButton.hidden = state === 'requesting';
     dom.stateIcon.hidden = state === 'requesting';
@@ -109,9 +113,14 @@ export function createDemoUiState(deps: DemoUiStateDeps) {
 
     if (state === 'error') {
       dom.stateIcon.textContent = 'gpp_bad';
-      dom.stateTitle.textContent = 'Camera permission denied';
-      dom.stateText.textContent =
-        'Use the browser lock icon to allow camera access, then try again.';
+      if (isPermissionDenied) {
+        dom.stateTitle.textContent = 'Camera permission denied';
+        dom.stateText.textContent =
+          'Use the browser lock icon to allow camera access, then try again.';
+      } else {
+        dom.stateTitle.textContent = 'Camera unavailable';
+        dom.stateText.textContent = 'Camera could not start for a non-permission reason. Try again.';
+      }
       dom.stateButton.textContent = 'Try again';
       return;
     }

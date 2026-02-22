@@ -2,19 +2,18 @@ import type {
   InferenceSnapshot,
 } from '../../contracts';
 import { createDemoRouteDom } from './demo/dom';
+import {
+  createDemoInferenceLoop,
+  type ModelStatus,
+} from './demo/inferenceLoop';
 import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
-import { TfjsFaceDetector } from '../../ml/TfjsFaceDetector';
-import { TfjsHandDetector } from '../../ml/TfjsHandDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
-import { createInferenceController } from '../../runtime/InferenceController';
-import { InferenceScheduler } from '../../runtime/inferenceScheduler';
 import { CameraService, type CameraServiceError } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
 import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
 
-type ModelStatus = 'idle' | 'loading' | 'ready' | 'error';
 type WebkitWindow = Window &
   typeof globalThis & {
     webkitAudioContext?: typeof AudioContext;
@@ -66,18 +65,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let overlayVisible = true;
   let soundEnabled = false;
 
-  let rafId: number | null = null;
-  let inFlight = false;
-  let loopGeneration = 0;
   let audioContext: AudioContext | null = null;
   let lastBeepAtMs = -Infinity;
 
   let overlayRenderer: OverlayRenderer | null = null;
-  let scheduler: InferenceScheduler | null = null;
-  let controller: ReturnType<typeof createInferenceController> | null = null;
-  let faceDetector: TfjsFaceDetector | null = null;
-  let handDetector: TfjsHandDetector | null = null;
-  let modelsLoadPromise: Promise<void> | null = null;
   const MIN_BEEP_INTERVAL_MS = 250;
 
   const updateFloatingButtons = (): void => {
@@ -265,166 +256,39 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     ctx.restore();
   };
 
+  const inferenceLoop = createDemoInferenceLoop({
+    videoEl: video,
+    isDetectionEnabled: () => detectionInput.checked,
+    isCameraStreaming: () => camera.getState() === 'streaming',
+    canProcessFrame: () => viewportManager.getMetrics() !== null,
+    onLatest: (nextLatest, nowMs) => {
+      latest = nextLatest;
+      const faceSnap = toFaceSnapshot(latest.face, nowMs);
+      const handSnap = toHandSnapshot(latest.hand, nowMs);
+      nailBiteResult = nailBiteDetector.update(nowMs, faceSnap, handSnap);
+      maybePlayBitingCue(nowMs);
+      renderOverlay(viewportManager.getMetrics());
+      updateUi();
+    },
+    onRuntimeErrorChange: (message) => {
+      runtimeErrorMessage = message;
+      updateUi();
+    },
+    onModelStatusChange: (status, errorMessage) => {
+      modelStatus = status;
+      modelErrorMessage = errorMessage;
+      updateUi();
+    },
+  });
+
   const stopInferenceLoop = (): void => {
-    loopGeneration += 1;
-    inFlight = false;
-
-    if (rafId !== null) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-
-    scheduler = null;
-    controller = null;
+    inferenceLoop.stop();
     overlayRenderer = null;
     latest = { errors: [] };
-    runtimeErrorMessage = null;
     nailBiteDetector.reset();
     nailBiteResult = nailBiteDetector.getState();
     renderOverlay(viewportManager.getMetrics());
     updateUi();
-  };
-
-  const disposeDetectors = (): void => {
-    faceDetector?.dispose();
-    handDetector?.dispose();
-    faceDetector = null;
-    handDetector = null;
-    modelsLoadPromise = null;
-    if (modelStatus !== 'error') {
-      modelStatus = 'idle';
-      modelErrorMessage = null;
-    }
-  };
-
-  const ensureModelsLoaded = async (): Promise<void> => {
-    if (faceDetector && handDetector) {
-      modelStatus = 'ready';
-      modelErrorMessage = null;
-      updateUi();
-      return;
-    }
-
-    if (modelsLoadPromise) {
-      await modelsLoadPromise;
-      return;
-    }
-
-    const nextFaceDetector = new TfjsFaceDetector({ runtime: 'tfjs', maxFaces: 2, scoreThreshold: 0.5 });
-    const nextHandDetector = new TfjsHandDetector({ runtime: 'tfjs', maxHands: 2, modelType: 'full' });
-
-    modelStatus = 'loading';
-    modelErrorMessage = null;
-    updateUi();
-
-    modelsLoadPromise = Promise.all([nextFaceDetector.load(), nextHandDetector.load()])
-      .then(() => {
-        faceDetector = nextFaceDetector;
-        handDetector = nextHandDetector;
-        modelStatus = 'ready';
-        modelErrorMessage = null;
-      })
-      .catch((error: unknown) => {
-        nextFaceDetector.dispose();
-        nextHandDetector.dispose();
-        faceDetector = null;
-        handDetector = null;
-        modelStatus = 'error';
-        modelErrorMessage = error instanceof Error ? error.message : String(error);
-        throw error;
-      })
-      .finally(() => {
-        modelsLoadPromise = null;
-        updateUi();
-      });
-
-    await modelsLoadPromise;
-  };
-
-  const startInferenceLoop = async (): Promise<void> => {
-    if (!detectionInput.checked || camera.getState() !== 'streaming') {
-      return;
-    }
-
-    const generation = loopGeneration + 1;
-    loopGeneration = generation;
-    runtimeErrorMessage = null;
-    updateUi();
-
-    try {
-      await ensureModelsLoaded();
-    } catch {
-      detectionInput.checked = false;
-      updateUi();
-      return;
-    }
-
-    if (!detectionInput.checked || generation !== loopGeneration || !faceDetector || !handDetector) {
-      return;
-    }
-
-    scheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
-    controller = createInferenceController({
-      scheduler,
-      faceDetector,
-      handDetector,
-    });
-
-    const runFrame = (): void => {
-      if (!detectionInput.checked || generation !== loopGeneration) {
-        return;
-      }
-
-      if (inFlight) {
-        rafId = requestAnimationFrame(runFrame);
-        return;
-      }
-
-      const activeController = controller;
-      const metrics = viewportManager.getMetrics();
-
-      if (!activeController || !metrics) {
-        rafId = requestAnimationFrame(runFrame);
-        return;
-      }
-
-      inFlight = true;
-      const nowMs = performance.now();
-
-      void activeController
-        .tick(nowMs, video)
-        .then(() => {
-          if (!detectionInput.checked || generation !== loopGeneration) {
-            return;
-          }
-
-          latest = activeController.getLatest();
-          const faceSnap = toFaceSnapshot(latest.face, nowMs);
-          const handSnap = toHandSnapshot(latest.hand, nowMs);
-          nailBiteResult = nailBiteDetector.update(nowMs, faceSnap, handSnap);
-          maybePlayBitingCue(nowMs);
-
-          const lastError = latest.errors[latest.errors.length - 1];
-          if (lastError) {
-            runtimeErrorMessage = `${lastError.kind} detect failed - ${lastError.message}`;
-          }
-
-          renderOverlay(viewportManager.getMetrics());
-          updateUi();
-        })
-        .catch((error: unknown) => {
-          runtimeErrorMessage = `inference tick failed - ${error instanceof Error ? error.message : String(error)}`;
-          updateUi();
-        })
-        .finally(() => {
-          inFlight = false;
-          if (detectionInput.checked && generation === loopGeneration) {
-            rafId = requestAnimationFrame(runFrame);
-          }
-        });
-    };
-
-    rafId = requestAnimationFrame(runFrame);
   };
 
   const syncControlsForState = (): void => {
@@ -434,7 +298,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
     if (isStreaming && !detectionInput.checked) {
       detectionInput.checked = true;
-      void startInferenceLoop();
+      void inferenceLoop.start().catch(() => {
+        detectionInput.checked = false;
+        updateUi();
+      });
     } else if (!isStreaming && detectionInput.checked) {
       detectionInput.checked = false;
       stopInferenceLoop();
@@ -478,9 +345,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     updateUi();
     try {
       await camera.start({ facingMode: 'user', audio: false });
-      if (!faceDetector && !handDetector && !modelsLoadPromise) {
-        void ensureModelsLoaded().catch(() => undefined);
-      }
+      void inferenceLoop.preloadModels().catch(() => undefined);
     } catch {
       // surfaced via onError callback
     }
@@ -508,7 +373,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   const handlePageHide = (): void => {
     stopInferenceLoop();
-    disposeDetectors();
+    inferenceLoop.dispose();
     preview.detach();
     camera.stop();
     viewportManager.stop();
@@ -537,7 +402,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     unsubscribeMetrics();
 
     stopInferenceLoop();
-    disposeDetectors();
+    inferenceLoop.dispose();
     viewportManager.stop();
     preview.detach();
     camera.stop();

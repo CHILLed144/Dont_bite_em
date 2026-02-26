@@ -1,5 +1,6 @@
 import {
   CameraService,
+  type CameraStartOptions,
   type CameraServiceError,
 } from '../../services/cameraService';
 import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
@@ -37,6 +38,22 @@ class NoopHandDetector implements HandDetector {
   }
 }
 
+class SwitchableHandDetector implements HandDetector {
+  private delegate: HandDetector;
+
+  constructor(delegate: HandDetector = new NoopHandDetector()) {
+    this.delegate = delegate;
+  }
+
+  setDelegate(delegate: HandDetector): void {
+    this.delegate = delegate;
+  }
+
+  async detect(frame: VideoFrameSource): Promise<HandDetectionResult> {
+    return this.delegate.detect(frame);
+  }
+}
+
 class FallbackHandDetector implements HandDetector {
   private failed = false;
   private readonly fallback = new NoopHandDetector();
@@ -60,6 +77,15 @@ class FallbackHandDetector implements HandDetector {
     }
   }
 }
+
+const DEBUG_CAMERA_START_OPTIONS: CameraStartOptions = {
+  facingMode: 'user',
+  width: 640,
+  height: 480,
+  frameRate: 24,
+  audio: false,
+};
+const VIDEO_READY_MAX_WAIT_MS = 5000;
 
 function drawDiagnostics(canvasEl: HTMLCanvasElement, metrics: ViewportMetrics): void {
   const ctx = canvasEl.getContext('2d');
@@ -514,6 +540,42 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
   let activeCalibration: ActiveCalibration | null = null;
 
+  const ensureVideoFrameReady = async (): Promise<void> => {
+    const playResult = video.play();
+    if (playResult && typeof playResult.catch === 'function') {
+      await playResult.catch(() => undefined);
+    }
+
+    if (
+      video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0
+    ) {
+      viewportManager.refresh();
+      return;
+    }
+
+    const startedAtMs = performance.now();
+    await new Promise<void>((resolve) => {
+      const waitForFrame = (): void => {
+        const hasFrame =
+          video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          video.videoWidth > 0 &&
+          video.videoHeight > 0;
+        const timedOut = performance.now() - startedAtMs >= VIDEO_READY_MAX_WAIT_MS;
+
+        if (hasFrame || timedOut) {
+          viewportManager.refresh();
+          resolve();
+          return;
+        }
+
+        requestAnimationFrame(waitForFrame);
+      };
+      waitForFrame();
+    });
+  };
+
   const syncControlsForState = (): void => {
     const state = camera.getState();
     startButton.hidden = state === 'streaming';
@@ -768,10 +830,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   const startInferenceLoop = async (): Promise<void> => {
     const generation = inferenceLoopGeneration + 1;
     inferenceLoopGeneration = generation;
+    const isGenerationActive = (): boolean =>
+      inferenceInput.checked && generation === inferenceLoopGeneration;
 
     if (camera.getState() !== 'streaming') {
       try {
-        await camera.start({ facingMode: 'user', audio: false });
+        await camera.start(DEBUG_CAMERA_START_OPTIONS);
       } catch {
         inferenceInput.checked = false;
         updateInferenceReadout();
@@ -779,13 +843,16 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       }
     }
 
-    if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
+    await ensureVideoFrameReady();
+
+    if (!isGenerationActive()) {
       return;
     }
 
     const mode = getCurrentMode();
     let faceDetector: FaceDetector;
     let handDetector: HandDetector;
+    let warmupPromise: Promise<void> | null = null;
 
     if (mode === 'tfjs-face') {
       faceModelState = 'loading';
@@ -822,6 +889,12 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       tfjsFaceDetector = tfjsDetector;
       inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
       faceDetector = tfjsDetector;
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        warmupPromise = tfjsDetector.detect(video).then(() => undefined).catch(() => undefined);
+      }
+
+      const switchableHandDetector = new SwitchableHandDetector(new NoopHandDetector());
+      handDetector = switchableHandDetector;
       if (!handTfjsInput.checked) {
         handModelState = 'down';
         handLoadStartAtMs = null;
@@ -831,45 +904,59 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           updateStartupTimingReadout();
         }
         updateModelStatusReadout();
-        handDetector = new NoopHandDetector();
       } else {
         const tfjsHand = new TfjsHandDetector({ runtime: 'tfjs', maxHands: 2, modelType: 'full' });
-        try {
-          await tfjsHand.load();
-          handModelState = 'loaded';
-          handLoadedMs = handLoadStartAtMs === null ? null : performance.now() - handLoadStartAtMs;
-          if (startClickedAtMs !== null && startToModelsReadyMs === null) {
-            startToModelsReadyMs = performance.now() - startClickedAtMs;
-            updateStartupTimingReadout();
-          }
-          updateModelStatusReadout();
-          tfjsHandDetector = tfjsHand;
-          handDetector = new FallbackHandDetector(tfjsHand, () => {
-            tfjsHand.dispose();
-            if (tfjsHandDetector === tfjsHand) {
-              tfjsHandDetector = null;
+        void tfjsHand
+          .load()
+          .then(() => {
+            if (!isGenerationActive()) {
+              tfjsHand.dispose();
+              return;
             }
-            handTfjsInput.checked = false;
+
+            handModelState = 'loaded';
+            handLoadedMs = handLoadStartAtMs === null ? null : performance.now() - handLoadStartAtMs;
+            if (startClickedAtMs !== null && startToModelsReadyMs === null) {
+              startToModelsReadyMs = performance.now() - startClickedAtMs;
+              updateStartupTimingReadout();
+            }
+            updateModelStatusReadout();
+            tfjsHandDetector = tfjsHand;
+            switchableHandDetector.setDelegate(
+              new FallbackHandDetector(tfjsHand, () => {
+                tfjsHand.dispose();
+                if (tfjsHandDetector === tfjsHand) {
+                  tfjsHandDetector = null;
+                }
+                switchableHandDetector.setDelegate(new NoopHandDetector());
+                handTfjsInput.checked = false;
+                handModelState = 'down';
+                handLoadStartAtMs = null;
+                handLoadedMs = null;
+                updateModelStatusReadout();
+              }),
+            );
+          })
+          .catch((error) => {
+            if (!isGenerationActive()) {
+              tfjsHand.dispose();
+              return;
+            }
+
             handModelState = 'down';
             handLoadStartAtMs = null;
             handLoadedMs = null;
+            if (startClickedAtMs !== null && startToModelsReadyMs === null) {
+              startToModelsReadyMs = performance.now() - startClickedAtMs;
+              updateStartupTimingReadout();
+            }
             updateModelStatusReadout();
+            const message = error instanceof Error ? error.message : String(error);
+            errorLine.textContent =
+              `Error: TFJS hand load failed (${message}). Falling back to no-op hand detector.`;
+            handTfjsInput.checked = false;
+            switchableHandDetector.setDelegate(new NoopHandDetector());
           });
-        } catch (error) {
-          handModelState = 'down';
-          handLoadStartAtMs = null;
-          handLoadedMs = null;
-          if (startClickedAtMs !== null && startToModelsReadyMs === null) {
-            startToModelsReadyMs = performance.now() - startClickedAtMs;
-            updateStartupTimingReadout();
-          }
-          updateModelStatusReadout();
-          const message = error instanceof Error ? error.message : String(error);
-          errorLine.textContent =
-            `Error: TFJS hand load failed (${message}). Falling back to no-op hand detector.`;
-          handTfjsInput.checked = false;
-          handDetector = new NoopHandDetector();
-        }
       }
       fakeFaceDetector = null;
       fakeHandDetector = null;
@@ -908,7 +995,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     lastHandRanAtMs = null;
 
     const runFrame = (): void => {
-      if (!inferenceInput.checked || generation !== inferenceLoopGeneration) {
+      if (!isGenerationActive()) {
         return;
       }
 
@@ -917,15 +1004,26 @@ export function mountViewportDebug(root: HTMLElement): () => void {
         return;
       }
 
+      if (warmupPromise) {
+        inferenceInFlight = true;
+        const pendingWarmup = warmupPromise;
+        warmupPromise = null;
+        void pendingWarmup.finally(() => {
+          inferenceInFlight = false;
+          if (isGenerationActive()) {
+            inferenceRafId = requestAnimationFrame(runFrame);
+          }
+        });
+        return;
+      }
+
       inferenceInFlight = true;
 
       const nowMs = performance.now();
       const frame = video;
       const activeController = inferenceController;
-      const activeScheduler = inferenceScheduler;
-      const metrics = viewportManager.getMetrics();
 
-      if (!activeController || !activeScheduler || !metrics) {
+      if (!activeController) {
         inferenceInFlight = false;
         inferenceRafId = requestAnimationFrame(runFrame);
         return;
@@ -971,6 +1069,8 @@ export function mountViewportDebug(root: HTMLElement): () => void {
               updateStartupTimingReadout();
             }
             renderInferenceOverlay(freshMetrics, latest, nailBiteOverlayInput.checked);
+          } else {
+            viewportManager.refresh();
           }
           updateInferenceReadout(latest);
           updateNailBiteReadout(nowMs, latest);
@@ -1030,7 +1130,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     startToFirstFaceMs = null;
     updateStartupTimingReadout();
     try {
-      await camera.start({ facingMode: 'user', audio: false });
+      await camera.start(DEBUG_CAMERA_START_OPTIONS);
       inferenceInput.checked = true;
       await startInferenceLoop();
     } catch {

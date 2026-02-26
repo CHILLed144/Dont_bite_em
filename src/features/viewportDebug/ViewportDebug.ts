@@ -29,6 +29,7 @@ import type {
 
 type InferenceMode = 'fake' | 'tfjs-face';
 type ActiveCalibration = { mode: 'neutral' | 'active'; endAtMs: number };
+type ModelIndicatorState = 'down' | 'loading' | 'loaded';
 
 class NoopHandDetector implements HandDetector {
   async detect(_frame: VideoFrameSource): Promise<HandDetectionResult> {
@@ -323,7 +324,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   tfjsFaceOption.value = 'tfjs-face';
   tfjsFaceOption.textContent = 'TFJS Face';
   modeSelect.append(fakeOption, tfjsFaceOption);
-  modeSelect.value = 'fake';
+  modeSelect.value = 'tfjs-face';
   modeLabel.append(modeSelect);
 
   const simulateFaceLabel = document.createElement('label');
@@ -337,14 +338,14 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   handTfjsLabel.className = 'vp-toggle';
   const handTfjsInput = document.createElement('input');
   handTfjsInput.type = 'checkbox';
-  handTfjsInput.checked = false;
+  handTfjsInput.checked = true;
   handTfjsLabel.append(handTfjsInput, document.createTextNode(' Hand detector: TFJS'));
 
   const nailBiteOverlayLabel = document.createElement('label');
   nailBiteOverlayLabel.className = 'vp-toggle';
   const nailBiteOverlayInput = document.createElement('input');
   nailBiteOverlayInput.type = 'checkbox';
-  nailBiteOverlayInput.checked = false;
+  nailBiteOverlayInput.checked = true;
   nailBiteOverlayLabel.append(nailBiteOverlayInput, document.createTextNode(' Nail-bite overlay'));
 
   controls.append(
@@ -390,6 +391,37 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   inferenceLine.className = 'vp-metrics';
   inferenceLine.textContent = 'Inference: off';
 
+  const startupTimingLine = document.createElement('p');
+  startupTimingLine.className = 'vp-metrics';
+  startupTimingLine.textContent = 'Startup timing: idle';
+
+  const modelStatusPanel = document.createElement('div');
+  modelStatusPanel.className = 'vp-model-status';
+
+  const faceStatusRow = document.createElement('p');
+  faceStatusRow.className = 'vp-model-row';
+  const faceStatusLabel = document.createElement('span');
+  faceStatusLabel.textContent = 'Face detection model';
+  const faceStatusDot = document.createElement('span');
+  faceStatusDot.className = 'vp-model-dot';
+  faceStatusDot.dataset.state = 'down';
+  const faceStatusText = document.createElement('span');
+  faceStatusText.className = 'vp-model-text';
+  faceStatusRow.append(faceStatusLabel, faceStatusDot, faceStatusText);
+
+  const handStatusRow = document.createElement('p');
+  handStatusRow.className = 'vp-model-row';
+  const handStatusLabel = document.createElement('span');
+  handStatusLabel.textContent = 'Hand detection model';
+  const handStatusDot = document.createElement('span');
+  handStatusDot.className = 'vp-model-dot';
+  handStatusDot.dataset.state = 'down';
+  const handStatusText = document.createElement('span');
+  handStatusText.className = 'vp-model-text';
+  handStatusRow.append(handStatusLabel, handStatusDot, handStatusText);
+
+  modelStatusPanel.append(faceStatusRow, handStatusRow);
+
   const nailBitePanel = document.createElement('div');
   nailBitePanel.className = 'vp-metrics';
 
@@ -423,7 +455,18 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     nailBiteHintLine,
   );
 
-  root.replaceChildren(title, controls, stateLine, errorLine, stage, metricsLine, inferenceLine, nailBitePanel);
+  root.replaceChildren(
+    title,
+    controls,
+    stateLine,
+    errorLine,
+    stage,
+    metricsLine,
+    inferenceLine,
+    startupTimingLine,
+    modelStatusPanel,
+    nailBitePanel,
+  );
 
   const preview = new VideoPreviewBinder(camera, video);
   preview.attach();
@@ -457,6 +500,16 @@ export function mountViewportDebug(root: HTMLElement): () => void {
   let handRuns = 0;
   let lastFaceRanAtMs: number | null = null;
   let lastHandRanAtMs: number | null = null;
+  let faceModelState: ModelIndicatorState = 'down';
+  let handModelState: ModelIndicatorState = 'down';
+  let faceLoadStartAtMs: number | null = null;
+  let handLoadStartAtMs: number | null = null;
+  let faceLoadedMs: number | null = null;
+  let handLoadedMs: number | null = null;
+  let startClickedAtMs: number | null = null;
+  let startToModelsReadyMs: number | null = null;
+  let startToFirstOverlayMs: number | null = null;
+  let startToFirstFaceMs: number | null = null;
   const nailBiteDetector = createNailBiteDetector();
   let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
   let activeCalibration: ActiveCalibration | null = null;
@@ -473,6 +526,52 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     const isFake = getCurrentMode() === 'fake';
     simulateFaceLabel.hidden = !isFake;
     handTfjsLabel.hidden = isFake;
+  };
+
+  // Keep ViewportDebug close to Demo startup behavior: single "Start" path.
+  const lockDebugToggles = (): void => {
+    mirrorLabel.hidden = true;
+    fakeOverlayLabel.hidden = true;
+    inferenceLabel.hidden = true;
+    modeLabel.hidden = true;
+    simulateFaceLabel.hidden = true;
+    handTfjsLabel.hidden = true;
+    nailBiteOverlayLabel.hidden = true;
+  };
+
+  const formatElapsed = (elapsedMs: number): string => `${(elapsedMs / 1000).toFixed(2)}s`;
+
+  const statusTextFor = (
+    state: ModelIndicatorState,
+    loadedMs: number | null,
+  ): string => {
+    if (state === 'loaded') {
+      return loadedMs === null ? 'loaded' : `loaded in ${formatElapsed(loadedMs)}`;
+    }
+    if (state === 'loading') {
+      return 'loading...';
+    }
+    return 'down';
+  };
+
+  const updateModelStatusReadout = (): void => {
+    faceStatusDot.dataset.state = faceModelState;
+    handStatusDot.dataset.state = handModelState;
+    faceStatusText.textContent = statusTextFor(faceModelState, faceLoadedMs);
+    handStatusText.textContent = statusTextFor(handModelState, handLoadedMs);
+  };
+
+  const updateStartupTimingReadout = (): void => {
+    const modelsReadyText =
+      startToModelsReadyMs === null ? 'n/a' : formatElapsed(startToModelsReadyMs);
+    const firstOverlayText =
+      startToFirstOverlayMs === null ? 'n/a' : formatElapsed(startToFirstOverlayMs);
+    const firstFaceText =
+      startToFirstFaceMs === null ? 'n/a' : formatElapsed(startToFirstFaceMs);
+    startupTimingLine.textContent =
+      `Startup timing: start->modelsReady=${modelsReadyText} ` +
+      `| start->firstOverlay=${firstOverlayText} ` +
+      `| start->firstFace=${firstFaceText}`;
   };
 
   const updateInferenceReadout = (latest?: InferenceControllerLatest): void => {
@@ -554,6 +653,17 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     handRuns = 0;
     lastFaceRanAtMs = null;
     lastHandRanAtMs = null;
+    faceModelState = 'down';
+    handModelState = 'down';
+    faceLoadStartAtMs = null;
+    handLoadStartAtMs = null;
+    faceLoadedMs = null;
+    handLoadedMs = null;
+    startToModelsReadyMs = null;
+    startToFirstOverlayMs = null;
+    startToFirstFaceMs = null;
+    updateModelStatusReadout();
+    updateStartupTimingReadout();
     if (ctx) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
@@ -678,10 +788,28 @@ export function mountViewportDebug(root: HTMLElement): () => void {
     let handDetector: HandDetector;
 
     if (mode === 'tfjs-face') {
+      faceModelState = 'loading';
+      faceLoadStartAtMs = performance.now();
+      faceLoadedMs = null;
+      handModelState = handTfjsInput.checked ? 'loading' : 'down';
+      handLoadStartAtMs = handTfjsInput.checked ? performance.now() : null;
+      handLoadedMs = null;
+      updateModelStatusReadout();
+
       const tfjsDetector = new TfjsFaceDetector({ runtime: 'tfjs', maxFaces: 2, scoreThreshold: 0.5 });
       try {
         await tfjsDetector.load();
+        faceModelState = 'loaded';
+        faceLoadedMs = faceLoadStartAtMs === null ? null : performance.now() - faceLoadStartAtMs;
+        updateModelStatusReadout();
       } catch (error) {
+        faceModelState = 'down';
+        faceLoadStartAtMs = null;
+        faceLoadedMs = null;
+        handModelState = 'down';
+        handLoadStartAtMs = null;
+        handLoadedMs = null;
+        updateModelStatusReadout();
         const message = error instanceof Error ? error.message : String(error);
         errorLine.textContent =
           `Error: TFJS face load failed (${message}). Falling back to Fake mode.`;
@@ -695,11 +823,26 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       inferenceScheduler = new InferenceScheduler({ faceFps: 12, handFps: 6, faceGraceMs: 500 });
       faceDetector = tfjsDetector;
       if (!handTfjsInput.checked) {
+        handModelState = 'down';
+        handLoadStartAtMs = null;
+        handLoadedMs = null;
+        if (startClickedAtMs !== null && startToModelsReadyMs === null) {
+          startToModelsReadyMs = performance.now() - startClickedAtMs;
+          updateStartupTimingReadout();
+        }
+        updateModelStatusReadout();
         handDetector = new NoopHandDetector();
       } else {
         const tfjsHand = new TfjsHandDetector({ runtime: 'tfjs', maxHands: 2, modelType: 'full' });
         try {
           await tfjsHand.load();
+          handModelState = 'loaded';
+          handLoadedMs = handLoadStartAtMs === null ? null : performance.now() - handLoadStartAtMs;
+          if (startClickedAtMs !== null && startToModelsReadyMs === null) {
+            startToModelsReadyMs = performance.now() - startClickedAtMs;
+            updateStartupTimingReadout();
+          }
+          updateModelStatusReadout();
           tfjsHandDetector = tfjsHand;
           handDetector = new FallbackHandDetector(tfjsHand, () => {
             tfjsHand.dispose();
@@ -707,8 +850,20 @@ export function mountViewportDebug(root: HTMLElement): () => void {
               tfjsHandDetector = null;
             }
             handTfjsInput.checked = false;
+            handModelState = 'down';
+            handLoadStartAtMs = null;
+            handLoadedMs = null;
+            updateModelStatusReadout();
           });
         } catch (error) {
+          handModelState = 'down';
+          handLoadStartAtMs = null;
+          handLoadedMs = null;
+          if (startClickedAtMs !== null && startToModelsReadyMs === null) {
+            startToModelsReadyMs = performance.now() - startClickedAtMs;
+            updateStartupTimingReadout();
+          }
+          updateModelStatusReadout();
           const message = error instanceof Error ? error.message : String(error);
           errorLine.textContent =
             `Error: TFJS hand load failed (${message}). Falling back to no-op hand detector.`;
@@ -719,6 +874,13 @@ export function mountViewportDebug(root: HTMLElement): () => void {
       fakeFaceDetector = null;
       fakeHandDetector = null;
     } else {
+      faceModelState = 'down';
+      handModelState = 'down';
+      faceLoadStartAtMs = null;
+      handLoadStartAtMs = null;
+      faceLoadedMs = null;
+      handLoadedMs = null;
+      updateModelStatusReadout();
       fakeFaceDetector = new FakeFaceDetector({
         getSimulatedPresent: () => simulateFaceInput.checked,
         getMetrics: () => viewportManager.getMetrics(),
@@ -777,6 +939,14 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           }
 
           const latest = activeController.getLatest();
+          if (
+            startClickedAtMs !== null &&
+            startToFirstFaceMs === null &&
+            (latest.face?.faces.length ?? 0) > 0
+          ) {
+            startToFirstFaceMs = performance.now() - startClickedAtMs;
+            updateStartupTimingReadout();
+          }
           if (typeof latest.face?.ranAtMs === 'number' && latest.face.ranAtMs !== lastFaceRanAtMs) {
             lastFaceRanAtMs = latest.face.ranAtMs;
             faceRuns += 1;
@@ -796,6 +966,10 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
           const freshMetrics = viewportManager.getMetrics();
           if (freshMetrics) {
+            if (startClickedAtMs !== null && startToFirstOverlayMs === null) {
+              startToFirstOverlayMs = performance.now() - startClickedAtMs;
+              updateStartupTimingReadout();
+            }
             renderInferenceOverlay(freshMetrics, latest, nailBiteOverlayInput.checked);
           }
           updateInferenceReadout(latest);
@@ -850,8 +1024,15 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
   const handleStartClick = async (): Promise<void> => {
     errorLine.textContent = 'Error: none';
+    startClickedAtMs = performance.now();
+    startToModelsReadyMs = null;
+    startToFirstOverlayMs = null;
+    startToFirstFaceMs = null;
+    updateStartupTimingReadout();
     try {
       await camera.start({ facingMode: 'user', audio: false });
+      inferenceInput.checked = true;
+      await startInferenceLoop();
     } catch {
       // surfaced via onError callback
     }
@@ -975,6 +1156,9 @@ export function mountViewportDebug(root: HTMLElement): () => void {
 
   syncControlsForState();
   updateModeControls();
+  lockDebugToggles();
+  updateModelStatusReadout();
+  updateStartupTimingReadout();
   applyMirrorMode();
   renderFromMetrics(viewportManager.getMetrics());
   updateInferenceReadout();

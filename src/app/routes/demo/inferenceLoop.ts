@@ -5,6 +5,11 @@ import { createInferenceController } from '../../../runtime/InferenceController'
 import { InferenceScheduler } from '../../../runtime/inferenceScheduler';
 
 export type ModelStatus = 'idle' | 'loading' | 'ready' | 'error';
+export type ModelLoadState = {
+  face: { status: ModelStatus; loadMs: number | null };
+  hand: { status: ModelStatus; loadMs: number | null };
+  errorMessage: string | null;
+};
 
 type DemoInferenceLoopDeps = {
   videoEl: HTMLVideoElement;
@@ -13,7 +18,7 @@ type DemoInferenceLoopDeps = {
   canProcessFrame: () => boolean;
   onLatest: (latest: InferenceSnapshot, nowMs: number) => void;
   onRuntimeErrorChange: (message: string | null) => void;
-  onModelStatusChange: (status: ModelStatus, errorMessage: string | null) => void;
+  onModelStatusChange: (state: ModelLoadState) => void;
 };
 
 export function createDemoInferenceLoop(deps: DemoInferenceLoopDeps) {
@@ -37,16 +42,24 @@ export function createDemoInferenceLoop(deps: DemoInferenceLoopDeps) {
   let faceDetector: TfjsFaceDetector | null = null;
   let handDetector: TfjsHandDetector | null = null;
   let modelsLoadPromise: Promise<void> | null = null;
-  let modelStatus: ModelStatus = 'idle';
+  let modelState: ModelLoadState = {
+    face: { status: 'idle', loadMs: null },
+    hand: { status: 'idle', loadMs: null },
+    errorMessage: null,
+  };
 
-  const applyModelStatus = (status: ModelStatus, errorMessage: string | null): void => {
-    modelStatus = status;
-    onModelStatusChange(status, errorMessage);
+  const applyModelStatus = (next: ModelLoadState): void => {
+    modelState = next;
+    onModelStatusChange(next);
   };
 
   const ensureModelsLoaded = async (): Promise<void> => {
     if (faceDetector && handDetector) {
-      applyModelStatus('ready', null);
+      applyModelStatus({
+        face: { status: 'ready', loadMs: modelState.face.loadMs },
+        hand: { status: 'ready', loadMs: modelState.hand.loadMs },
+        errorMessage: null,
+      });
       return;
     }
 
@@ -66,26 +79,64 @@ export function createDemoInferenceLoop(deps: DemoInferenceLoopDeps) {
       modelType: 'full',
     });
 
-    applyModelStatus('loading', null);
+    const faceLoadStart = performance.now();
+    const handLoadStart = performance.now();
+    applyModelStatus({
+      face: { status: 'loading', loadMs: null },
+      hand: { status: 'loading', loadMs: null },
+      errorMessage: null,
+    });
 
-    modelsLoadPromise = Promise.all([
+    modelsLoadPromise = Promise.allSettled([
       nextFaceDetector.load(),
       nextHandDetector.load(),
     ])
-      .then(() => {
+      .then((results) => {
+        const faceResult = results[0];
+        const handResult = results[1];
+        const faceOk = faceResult.status === 'fulfilled';
+        const handOk = handResult.status === 'fulfilled';
+
+        applyModelStatus({
+          face: {
+            status: faceOk ? 'ready' : 'error',
+            loadMs: faceOk ? performance.now() - faceLoadStart : null,
+          },
+          hand: {
+            status: handOk ? 'ready' : 'error',
+            loadMs: handOk ? performance.now() - handLoadStart : null,
+          },
+          errorMessage:
+            !faceOk && faceResult.reason
+              ? String(faceResult.reason instanceof Error ? faceResult.reason.message : faceResult.reason)
+              : !handOk && handResult.reason
+                ? String(handResult.reason instanceof Error ? handResult.reason.message : handResult.reason)
+                : null,
+        });
+
+        if (!faceOk || !handOk) {
+          throw !faceOk ? faceResult.reason : handResult.reason;
+        }
+
         faceDetector = nextFaceDetector;
         handDetector = nextHandDetector;
-        applyModelStatus('ready', null);
       })
       .catch((error: unknown) => {
         nextFaceDetector.dispose();
         nextHandDetector.dispose();
         faceDetector = null;
         handDetector = null;
-        applyModelStatus(
-          'error',
-          error instanceof Error ? error.message : String(error),
-        );
+        applyModelStatus({
+          face: {
+            status: modelState.face.status === 'ready' ? 'ready' : 'error',
+            loadMs: modelState.face.loadMs,
+          },
+          hand: {
+            status: modelState.hand.status === 'ready' ? 'ready' : 'error',
+            loadMs: modelState.hand.loadMs,
+          },
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
         throw error;
       })
       .finally(() => {
@@ -205,8 +256,12 @@ export function createDemoInferenceLoop(deps: DemoInferenceLoopDeps) {
     handDetector = null;
     modelsLoadPromise = null;
 
-    if (modelStatus !== 'error') {
-      applyModelStatus('idle', null);
+    if (modelState.face.status !== 'error' && modelState.hand.status !== 'error') {
+      applyModelStatus({
+        face: { status: 'idle', loadMs: null },
+        hand: { status: 'idle', loadMs: null },
+        errorMessage: null,
+      });
     }
   }
 

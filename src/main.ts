@@ -1,5 +1,5 @@
 import './styles.css';
-import { mountDemoRoute } from './app/routes/demoRoute';
+import { mountDebugRoute } from './app/routes/debugRoute';
 
 const app = document.querySelector<HTMLDivElement>('#app');
 
@@ -10,7 +10,7 @@ if (!app) {
 const content = document.createElement('main');
 content.className = 'app-content';
 app.replaceChildren(content);
-const cleanupActiveRoute = mountDemoRoute(content);
+const cleanupActiveRoute = mountDebugRoute(content);
 
 window.addEventListener('beforeunload', () => {
   cleanupActiveRoute?.();

@@ -2,7 +2,7 @@ import type {
   InferenceSnapshot,
 } from '../../contracts';
 import { createDemoRouteDom } from './demo/dom';
-import { createDemoInferenceLoop } from './demo/inferenceLoop';
+import { createDemoInferenceLoop, type ModelLoadState } from './demo/inferenceLoop';
 import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
 import { createDemoAudioCue } from './demo/audioCue';
 import { createDemoUiState } from './demo/uiState';
@@ -33,6 +33,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     overlayButton,
     overlayIcon,
     streamBadge,
+    faceModelDot,
+    faceModelText,
+    handModelDot,
+    handModelText,
   } = createDemoRouteDom();
   root.replaceChildren(page);
 
@@ -55,6 +59,11 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let overlayVisible = true;
   let soundEnabled = false;
   let lastCameraErrorCode: CameraErrorCode | null = null;
+  let modelLoadState: ModelLoadState = {
+    face: { status: 'idle', loadMs: null },
+    hand: { status: 'idle', loadMs: null },
+    errorMessage: null,
+  };
 
   let overlayRenderer: OverlayRenderer | null = null;
   let cachedTransform: ReturnType<typeof createViewportTransform> | null = null;
@@ -95,6 +104,47 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   });
 
   const updateUi = (): void => uiState.updateAll();
+
+  const mapStatusToDot = (status: ModelLoadState['face']['status']): 'down' | 'loading' | 'loaded' => {
+    if (status === 'loading') {
+      return 'loading';
+    }
+    if (status === 'ready') {
+      return 'loaded';
+    }
+    return 'down';
+  };
+
+  const formatModelText = (entry: ModelLoadState['face']): string => {
+    if (entry.status === 'ready') {
+      if (typeof entry.loadMs === 'number') {
+        return `loaded in ${(entry.loadMs / 1000).toFixed(2)}s`;
+      }
+      return 'loaded';
+    }
+    if (entry.status === 'loading') {
+      return 'loading...';
+    }
+    if (entry.status === 'error') {
+      return 'error';
+    }
+    return 'down';
+  };
+
+  const updateModelStatusPanel = (): void => {
+    faceModelDot.dataset.state = mapStatusToDot(modelLoadState.face.status);
+    handModelDot.dataset.state = mapStatusToDot(modelLoadState.hand.status);
+    faceModelText.textContent = formatModelText(modelLoadState.face);
+    handModelText.textContent = formatModelText(modelLoadState.hand);
+    if (modelLoadState.errorMessage) {
+      if (modelLoadState.face.status === 'error') {
+        faceModelText.textContent = `${faceModelText.textContent} (${modelLoadState.errorMessage})`;
+      }
+      if (modelLoadState.hand.status === 'error') {
+        handModelText.textContent = `${handModelText.textContent} (${modelLoadState.errorMessage})`;
+      }
+    }
+  };
 
   const renderOverlay = (metrics: ViewportMetrics | null): void => {
     if (!ctx) {
@@ -162,7 +212,10 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       updateUi();
     },
     onRuntimeErrorChange: () => undefined,
-    onModelStatusChange: () => undefined,
+    onModelStatusChange: (nextState) => {
+      modelLoadState = nextState;
+      updateModelStatusPanel();
+    },
   });
 
   const stopInferenceLoop = (): void => {
@@ -173,6 +226,12 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     latest = { errors: [] };
     nailBiteDetector.reset();
     nailBiteResult = nailBiteDetector.getState();
+    modelLoadState = {
+      face: { status: 'idle', loadMs: null },
+      hand: { status: 'idle', loadMs: null },
+      errorMessage: null,
+    };
+    updateModelStatusPanel();
     renderOverlay(viewportManager.getMetrics());
     updateUi();
   };
@@ -268,6 +327,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   window.addEventListener('pagehide', handlePageHide);
 
   syncControlsForState();
+  updateModelStatusPanel();
   updateUi();
 
   return () => {

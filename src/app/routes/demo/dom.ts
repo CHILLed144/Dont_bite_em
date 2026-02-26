@@ -15,6 +15,11 @@ export type DemoRouteDom = {
   overlayButton: HTMLButtonElement;
   overlayIcon: HTMLSpanElement;
   streamBadge: HTMLDivElement;
+  modelStatusPanel: HTMLDivElement;
+  faceModelDot: HTMLSpanElement;
+  faceModelText: HTMLSpanElement;
+  handModelDot: HTMLSpanElement;
+  handModelText: HTMLSpanElement;
 };
 
 export function createDemoRouteDom(): DemoRouteDom {
@@ -100,7 +105,33 @@ export function createDemoRouteDom(): DemoRouteDom {
   privacyNote.className = 'demo-privacy';
   privacyNote.textContent = 'All processing runs in your browser. No frames are sent to a server.';
 
-  page.append(title, viewportCard, privacyNote);
+  const modelStatusPanel = document.createElement('div');
+  modelStatusPanel.className = 'vp-model-status demo-model-status';
+  const faceStatusRow = document.createElement('p');
+  faceStatusRow.className = 'vp-model-row';
+  const faceStatusLabel = document.createElement('span');
+  faceStatusLabel.textContent = 'Face model';
+  const faceModelDot = document.createElement('span');
+  faceModelDot.className = 'vp-model-dot';
+  faceModelDot.dataset.state = 'down';
+  const faceModelText = document.createElement('span');
+  faceModelText.className = 'vp-model-text';
+  faceModelText.textContent = 'down';
+  faceStatusRow.append(faceStatusLabel, faceModelDot, faceModelText);
+  const handStatusRow = document.createElement('p');
+  handStatusRow.className = 'vp-model-row';
+  const handStatusLabel = document.createElement('span');
+  handStatusLabel.textContent = 'Hand model';
+  const handModelDot = document.createElement('span');
+  handModelDot.className = 'vp-model-dot';
+  handModelDot.dataset.state = 'down';
+  const handModelText = document.createElement('span');
+  handModelText.className = 'vp-model-text';
+  handModelText.textContent = 'down';
+  handStatusRow.append(handStatusLabel, handModelDot, handModelText);
+  modelStatusPanel.append(faceStatusRow, handStatusRow);
+
+  page.append(title, viewportCard, modelStatusPanel, privacyNote);
 
   return {
     page,
@@ -119,5 +150,10 @@ export function createDemoRouteDom(): DemoRouteDom {
     overlayButton,
     overlayIcon,
     streamBadge,
+    modelStatusPanel,
+    faceModelDot,
+    faceModelText,
+    handModelDot,
+    handModelText,
   };
 }

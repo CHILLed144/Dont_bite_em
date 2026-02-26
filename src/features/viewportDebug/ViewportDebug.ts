@@ -200,10 +200,9 @@ function toPrimaryFaceSnapshot(
 
 function toHandSnapshot(
   hand: InferenceControllerLatest['hand'] | undefined,
-  nowMs: number,
 ): HandInferenceSnapshot {
-  if (!hand || hand.ranAtMs !== nowMs) {
-    return { hands: [], ranAtMs: nowMs, latencyMs: 0 };
+  if (!hand) {
+    return { hands: [], ranAtMs: 0, latencyMs: 0 };
   }
   return hand;
 }
@@ -1059,7 +1058,7 @@ export function mountViewportDebug(root: HTMLElement): () => void {
           }
 
           const primaryFaceSnap = toPrimaryFaceSnapshot(latest.face, nowMs);
-          const handSnap = toHandSnapshot(latest.hand, nowMs);
+          const handSnap = toHandSnapshot(latest.hand);
           nailBiteResult = nailBiteDetector.update(nowMs, primaryFaceSnap, handSnap);
 
           const freshMetrics = viewportManager.getMetrics();

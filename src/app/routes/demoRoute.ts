@@ -71,7 +71,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   root.replaceChildren(page);
 
   video.style.transform = 'scaleX(-1)';
-  canvas.style.transform = 'scaleX(-1)';
   const ctx = canvas.getContext('2d');
   const nailBiteDetector = createNailBiteDetector();
 
@@ -93,6 +92,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   let overlayRenderer: OverlayRenderer | null = null;
   let cachedTransform: ReturnType<typeof createViewportTransform> | null = null;
   let cachedTransformKey = '';
+  const overlayMirrorX = true;
 
   const uiState = createDemoUiState({
     dom: {
@@ -213,7 +213,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       metrics.videoH,
       metrics.canvasW,
       metrics.canvasH,
-      metrics.mirrorX ? 1 : 0,
+      overlayMirrorX ? 1 : 0,
     ].join(':');
 
     if (!cachedTransform || cachedTransformKey !== nextTransformKey) {
@@ -222,7 +222,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
         videoH: metrics.videoH,
         canvasW: metrics.canvasW,
         canvasH: metrics.canvasH,
-        opts: { mirrorX: metrics.mirrorX, fit: 'contain' },
+        opts: { mirrorX: overlayMirrorX, fit: 'contain' },
       });
       cachedTransformKey = nextTransformKey;
     }

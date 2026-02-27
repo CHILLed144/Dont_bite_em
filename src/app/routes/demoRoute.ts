@@ -1,20 +1,48 @@
-import type {
-  InferenceSnapshot,
-} from '../../contracts';
 import { createDemoRouteDom } from './demo/dom';
-import { createDemoInferenceLoop, type ModelLoadState } from './demo/inferenceLoop';
-import { toFaceSnapshot, toHandSnapshot } from './demo/snapshots';
 import { createDemoAudioCue } from './demo/audioCue';
 import { createDemoUiState } from './demo/uiState';
 import { createNailBiteDetector, type NailBiteResult } from '../../features/nailBite/NailBiteDetector';
 import { OverlayRenderer } from '../../render/OverlayRenderer';
 import { createViewportTransform } from '../../render/ViewportTransform';
-import { CameraService, type CameraErrorCode } from '../../services/cameraService';
-import { VideoPreviewBinder } from '../../services/videoPreviewBinder';
-import { ViewportManager, type ViewportMetrics } from '../../ui/ViewportManager';
+import { syncCanvasSize } from '../../ui/viewportDom';
+import { createDetectionEngine } from '../../engine/createDetectionEngine';
+import { primaryFace } from '../../engine/primaryFace';
+import { startPreWarm, type PreWarmHandle } from '../../engine/preWarm';
+import type { FaceDetection, FaceInferenceSnapshot, HandDetection, HandInferenceSnapshot } from '../../contracts';
+import type {
+  DetectionEngine,
+  EngineConfig,
+  FrameResult,
+  ModelStatus,
+} from '../../engine/types';
+import type { ViewportMetrics } from '../../ui/viewportMetrics';
+
+type DemoModelStatus = 'idle' | 'loading' | 'ready' | 'error' | 'disabled';
+
+function toFaceSnapshot(faces: FaceDetection[], nowMs: number): FaceInferenceSnapshot {
+  const face = primaryFace(faces);
+  if (!face) {
+    return { present: false, faces: [], ranAtMs: nowMs, latencyMs: 0 };
+  }
+
+  return {
+    present: true,
+    faces: [face],
+    ranAtMs: nowMs,
+    latencyMs: 0,
+  };
+}
+
+function toHandSnapshot(hands: HandDetection[] | null, nowMs: number): HandInferenceSnapshot {
+  if (!hands) {
+    return { hands: [], ranAtMs: nowMs, latencyMs: 0 };
+  }
+
+  return { hands, ranAtMs: nowMs, latencyMs: 0 };
+}
 
 export function mountDemoRoute(root: HTMLElement): () => void {
-  const camera = new CameraService();
+  const preWarm: PreWarmHandle = startPreWarm();
 
   const {
     page,
@@ -37,32 +65,29 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     faceModelText,
     handModelDot,
     handModelText,
+    spinnerOverlay,
+    spinnerText,
   } = createDemoRouteDom();
   root.replaceChildren(page);
 
-  const preview = new VideoPreviewBinder(camera, video);
-  preview.attach();
-
-  const viewportManager = new ViewportManager({
-    videoEl: video,
-    canvasEl: canvas,
-    mirrorX: true,
-  });
-  viewportManager.start();
   video.style.transform = 'scaleX(-1)';
-
+  canvas.style.transform = 'scaleX(-1)';
   const ctx = canvas.getContext('2d');
   const nailBiteDetector = createNailBiteDetector();
 
-  let latest: InferenceSnapshot = { errors: [] };
+  let latestFrame: FrameResult | null = null;
   let nailBiteResult: NailBiteResult = nailBiteDetector.getState();
   let overlayVisible = true;
   let soundEnabled = false;
-  let lastCameraErrorCode: CameraErrorCode | null = null;
-  let modelLoadState: ModelLoadState = {
-    face: { status: 'idle', loadMs: null },
-    hand: { status: 'idle', loadMs: null },
-    errorMessage: null,
+  let cameraState: 'idle' | 'requesting' | 'streaming' | 'error' = 'idle';
+  let runtimeErrorMessage: string | null = null;
+  let activeEngine: DetectionEngine | null = null;
+  let modelState: {
+    face: DemoModelStatus;
+    hand: DemoModelStatus;
+  } = {
+    face: 'idle',
+    hand: 'idle',
   };
 
   let overlayRenderer: OverlayRenderer | null = null;
@@ -84,8 +109,8 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       stateSpinner,
       stateButton,
     },
-    getCameraState: () => camera.getState(),
-    getCameraErrorCode: () => lastCameraErrorCode,
+    getCameraState: () => cameraState,
+    getCameraErrorCode: () => null,
     getSoundEnabled: () => soundEnabled,
     getOverlayVisible: () => overlayVisible,
     getStreamSignal: () => ({
@@ -105,7 +130,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
 
   const updateUi = (): void => uiState.updateAll();
 
-  const mapStatusToDot = (status: ModelLoadState['face']['status']): 'down' | 'loading' | 'loaded' => {
+  const mapStatusToDot = (status: DemoModelStatus): 'down' | 'loading' | 'loaded' => {
     if (status === 'loading') {
       return 'loading';
     }
@@ -115,34 +140,53 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     return 'down';
   };
 
-  const formatModelText = (entry: ModelLoadState['face']): string => {
-    if (entry.status === 'ready') {
-      if (typeof entry.loadMs === 'number') {
-        return `loaded in ${(entry.loadMs / 1000).toFixed(2)}s`;
-      }
+  const formatModelText = (status: DemoModelStatus): string => {
+    if (status === 'ready') {
       return 'loaded';
     }
-    if (entry.status === 'loading') {
+    if (status === 'loading') {
       return 'loading...';
     }
-    if (entry.status === 'error') {
+    if (status === 'error') {
       return 'error';
+    }
+    if (status === 'disabled') {
+      return 'disabled';
     }
     return 'down';
   };
 
   const updateModelStatusPanel = (): void => {
-    faceModelDot.dataset.state = mapStatusToDot(modelLoadState.face.status);
-    handModelDot.dataset.state = mapStatusToDot(modelLoadState.hand.status);
-    faceModelText.textContent = formatModelText(modelLoadState.face);
-    handModelText.textContent = formatModelText(modelLoadState.hand);
-    if (modelLoadState.errorMessage) {
-      if (modelLoadState.face.status === 'error') {
-        faceModelText.textContent = `${faceModelText.textContent} (${modelLoadState.errorMessage})`;
+    faceModelDot.dataset.state = mapStatusToDot(modelState.face);
+    handModelDot.dataset.state = mapStatusToDot(modelState.hand);
+    faceModelText.textContent = formatModelText(modelState.face);
+    handModelText.textContent = formatModelText(modelState.hand);
+    if (runtimeErrorMessage) {
+      if (modelState.face === 'error') {
+        faceModelText.textContent = `${faceModelText.textContent} (${runtimeErrorMessage})`;
       }
-      if (modelLoadState.hand.status === 'error') {
-        handModelText.textContent = `${handModelText.textContent} (${modelLoadState.errorMessage})`;
+      if (modelState.hand === 'error') {
+        handModelText.textContent = `${handModelText.textContent} (${runtimeErrorMessage})`;
       }
+    }
+  };
+
+  const hidePreWarmSpinner = (): void => {
+    spinnerOverlay.style.display = 'none';
+    spinnerText.textContent = 'Preparing detection...';
+  };
+
+  const showPreWarmSpinner = (text: string): void => {
+    spinnerText.textContent = text;
+    spinnerOverlay.style.display = 'flex';
+  };
+
+  const resetOverlay = (): void => {
+    overlayRenderer = null;
+    cachedTransform = null;
+    cachedTransformKey = '';
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
     }
   };
 
@@ -151,10 +195,18 @@ export function mountDemoRoute(root: HTMLElement): () => void {
       return;
     }
 
-    if (!metrics || !detectionInput.checked || !overlayVisible) {
+    if (!metrics || !overlayVisible) {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       return;
     }
+
+    syncCanvasSize(
+      canvas,
+      metrics.canvasCssW,
+      metrics.canvasCssH,
+      metrics.canvasW,
+      metrics.canvasH,
+    );
 
     const nextTransformKey = [
       metrics.videoW,
@@ -176,7 +228,6 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     }
 
     const transform = cachedTransform;
-
     if (overlayRenderer) {
       overlayRenderer.setTransform(transform);
     } else {
@@ -184,111 +235,142 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     }
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
     ctx.save();
     ctx.strokeStyle = '#ff3b30';
     ctx.fillStyle = '#ff3b30';
     ctx.lineWidth = Math.max(2, metrics.dpr * 2);
-    overlayRenderer.drawFaces(latest.face?.faces ?? [], { showScores: true, showKeypointNames: true });
+    overlayRenderer.drawFaces(latestFrame?.faces ?? [], { showScores: true, showKeypointNames: true });
 
     ctx.strokeStyle = '#39ff88';
     ctx.fillStyle = '#39ff88';
-    overlayRenderer.drawHands(latest.hand?.hands ?? []);
+    overlayRenderer.drawHands(latestFrame?.hands ?? []);
     ctx.restore();
   };
 
-  const inferenceLoop = createDemoInferenceLoop({
-    videoEl: video,
-    isDetectionEnabled: () => detectionInput.checked,
-    isCameraStreaming: () => camera.getState() === 'streaming',
-    canProcessFrame: () => viewportManager.getMetrics() !== null,
-    onLatest: (nextLatest, nowMs) => {
-      latest = nextLatest;
-      const faceSnap = toFaceSnapshot(latest.face, nowMs);
-      const handSnap = toHandSnapshot(latest.hand, nowMs);
-      nailBiteResult = nailBiteDetector.update(nowMs, faceSnap, handSnap);
-      audioCue.maybePlay(nowMs);
-      renderOverlay(viewportManager.getMetrics());
-      updateUi();
-    },
-    onRuntimeErrorChange: () => undefined,
-    onModelStatusChange: (nextState) => {
-      modelLoadState = nextState;
-      updateModelStatusPanel();
-    },
-  });
-
-  const stopInferenceLoop = (): void => {
-    inferenceLoop.stop();
-    overlayRenderer = null;
-    cachedTransform = null;
-    cachedTransformKey = '';
-    latest = { errors: [] };
-    nailBiteDetector.reset();
-    nailBiteResult = nailBiteDetector.getState();
-    modelLoadState = {
-      face: { status: 'idle', loadMs: null },
-      hand: { status: 'idle', loadMs: null },
-      errorMessage: null,
+  const updateModelStateFromEngine = (status: ModelStatus): void => {
+    modelState = {
+      face: status.face,
+      hand: status.hand,
     };
     updateModelStatusPanel();
-    renderOverlay(viewportManager.getMetrics());
+  };
+
+  const resetSessionUi = (): void => {
+    detectionInput.checked = false;
+    detectionInput.disabled = cameraState !== 'streaming';
+    runtimeErrorMessage = null;
+    latestFrame = null;
+    nailBiteDetector.reset();
+    nailBiteResult = nailBiteDetector.getState();
+    modelState = {
+      face: 'idle',
+      hand: 'idle',
+    };
+    resetOverlay();
+    updateModelStatusPanel();
     updateUi();
   };
 
-  const syncControlsForState = (): void => {
-    const state = camera.getState();
-    const isStreaming = state === 'streaming';
-    detectionInput.disabled = !isStreaming;
+  const stopEngine = (): void => {
+    activeEngine?.dispose();
+    activeEngine = null;
+    cameraState = 'idle';
+    soundEnabled = false;
+    overlayVisible = true;
+    audioCue.resetCadence();
+    hidePreWarmSpinner();
+    resetSessionUi();
+  };
 
-    if (isStreaming && !detectionInput.checked) {
-      detectionInput.checked = true;
-      void inferenceLoop.start().catch(() => {
-        detectionInput.checked = false;
+  const startEngine = async (): Promise<void> => {
+    if (activeEngine) {
+      return;
+    }
+
+    const phase = preWarm.status().phase;
+    if (phase === 'loading-model') {
+      showPreWarmSpinner('Loading detection model...');
+    } else if (phase === 'compiling-shaders') {
+      showPreWarmSpinner('Warming up detection...');
+    } else {
+      hidePreWarmSpinner();
+    }
+
+    runtimeErrorMessage = null;
+    cameraState = 'requesting';
+    detectionInput.checked = false;
+    detectionInput.disabled = true;
+    modelState = {
+      face: 'loading',
+      hand: 'loading',
+    };
+    updateModelStatusPanel();
+    updateUi();
+
+    const engineConfig: EngineConfig = {
+      camera: {
+        facingMode: 'user',
+        width: 640,
+        height: 480,
+        frameRate: 24,
+        audio: false,
+      },
+      warmUp: false,
+      hand: true,
+      preWarm,
+    };
+
+    const engine = createDetectionEngine(engineConfig, {
+      onFrame: (result: FrameResult) => {
+        hidePreWarmSpinner();
+        latestFrame = result;
+
+        if (result.hands !== null) {
+          const faceSnap = toFaceSnapshot(result.faces, result.timestamp);
+          const handSnap = toHandSnapshot(result.hands, result.timestamp);
+          nailBiteResult = nailBiteDetector.update(result.timestamp, faceSnap, handSnap);
+        } else if (!primaryFace(result.faces)) {
+          const faceSnap = toFaceSnapshot(result.faces, result.timestamp);
+          const handSnap = toHandSnapshot([], result.timestamp);
+          nailBiteResult = nailBiteDetector.update(result.timestamp, faceSnap, handSnap);
+        }
+
+        renderOverlay(result.metrics);
         updateUi();
-      });
-    } else if (!isStreaming && detectionInput.checked) {
-      detectionInput.checked = false;
-      stopInferenceLoop();
-    }
+        audioCue.maybePlay(result.timestamp);
+      },
+      onModelStatusChange: (status: ModelStatus) => {
+        updateModelStateFromEngine(status);
+      },
+      onVideoReady: () => {
+        cameraState = 'streaming';
+        detectionInput.checked = true;
+        detectionInput.disabled = false;
+        updateUi();
+      },
+      onError: (err: Error) => {
+        runtimeErrorMessage = err.message;
+        cameraState = 'error';
+        detectionInput.checked = false;
+        detectionInput.disabled = true;
+        hidePreWarmSpinner();
+        updateModelStatusPanel();
+        updateUi();
+      },
+    });
 
-    updateUi();
-  };
-
-  const unsubscribeState = camera.onStateChange((state) => {
-    if (state === 'streaming') {
-      lastCameraErrorCode = null;
-      soundEnabled = false;
-      overlayVisible = true;
-      audioCue.resetCadence();
-      uiState.updateFloatingButtons();
-    }
-
-    if (state !== 'streaming') {
-      soundEnabled = false;
-      overlayVisible = true;
-      audioCue.resetCadence();
-      uiState.updateFloatingButtons();
-    }
-
-    syncControlsForState();
-  });
-  const unsubscribeError = camera.onError((error) => {
-    lastCameraErrorCode = error.code;
-    updateUi();
-  });
-
-  const unsubscribeMetrics = viewportManager.onChange((metrics) => {
-    renderOverlay(metrics);
-  });
-
-  const handleStartCamera = async (): Promise<void> => {
-    updateUi();
+    activeEngine = engine;
     try {
-      await camera.start({ facingMode: 'user', audio: false });
-      void inferenceLoop.preloadModels().catch(() => undefined);
-    } catch {
-      // surfaced via onError callback
+      await engine.start(video);
+    } catch (error) {
+      if (activeEngine === engine) {
+        activeEngine = null;
+      }
+      runtimeErrorMessage = error instanceof Error ? error.message : String(error);
+      cameraState = 'error';
+      hidePreWarmSpinner();
+      updateModelStatusPanel();
+      updateUi();
     }
   };
 
@@ -304,20 +386,20 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   const handleOverlayToggle = (): void => {
     overlayVisible = !overlayVisible;
     uiState.updateFloatingButtons();
-    // Badge stays visible because this toggle only suppresses canvas drawing.
-    renderOverlay(viewportManager.getMetrics());
+    renderOverlay(latestFrame?.metrics ?? null);
   };
 
   const handleStateAction = (): void => {
-    void handleStartCamera();
+    if (activeEngine) {
+      stopEngine();
+      return;
+    }
+
+    void startEngine();
   };
 
   const handlePageHide = (): void => {
-    stopInferenceLoop();
-    inferenceLoop.dispose();
-    preview.detach();
-    camera.stop();
-    viewportManager.stop();
+    stopEngine();
     audioCue.dispose();
   };
 
@@ -326,9 +408,8 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   overlayButton.addEventListener('click', handleOverlayToggle);
   window.addEventListener('pagehide', handlePageHide);
 
-  syncControlsForState();
-  updateModelStatusPanel();
-  updateUi();
+  resetSessionUi();
+  hidePreWarmSpinner();
 
   return () => {
     stateButton.removeEventListener('click', handleStateAction);
@@ -336,15 +417,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
     overlayButton.removeEventListener('click', handleOverlayToggle);
     window.removeEventListener('pagehide', handlePageHide);
 
-    unsubscribeState();
-    unsubscribeError();
-    unsubscribeMetrics();
-
-    stopInferenceLoop();
-    inferenceLoop.dispose();
-    viewportManager.stop();
-    preview.detach();
-    camera.stop();
+    stopEngine();
     audioCue.dispose();
     root.replaceChildren();
   };

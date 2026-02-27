@@ -9,6 +9,8 @@ export type DemoRouteDom = {
   stateText: HTMLParagraphElement;
   stateSpinner: HTMLDivElement;
   stateButton: HTMLButtonElement;
+  spinnerOverlay: HTMLDivElement;
+  spinnerText: HTMLParagraphElement;
   floatingButtons: HTMLDivElement;
   soundButton: HTMLButtonElement;
   soundIcon: HTMLSpanElement;
@@ -75,6 +77,19 @@ export function createDemoRouteDom(): DemoRouteDom {
 
   stateOverlay.append(stateSpinner, stateIcon, stateTitle, stateText, stateButton);
 
+  const spinnerOverlay = document.createElement('div');
+  spinnerOverlay.className = 'prewarm-overlay';
+  spinnerOverlay.style.display = 'none';
+
+  const spinnerDot = document.createElement('div');
+  spinnerDot.className = 'prewarm-spinner';
+
+  const spinnerText = document.createElement('p');
+  spinnerText.className = 'prewarm-text';
+  spinnerText.textContent = 'Preparing detection...';
+
+  spinnerOverlay.append(spinnerDot, spinnerText);
+
   const floatingButtons = document.createElement('div');
   floatingButtons.className = 'floatingButtons';
   floatingButtons.hidden = true;
@@ -98,7 +113,7 @@ export function createDemoRouteDom(): DemoRouteDom {
 
   floatingButtons.append(soundButton, overlayButton);
   overlayUI.append(streamBadge, floatingButtons, stateOverlay);
-  viewportLayers.append(video, canvas, overlayUI);
+  viewportLayers.append(video, canvas, overlayUI, spinnerOverlay);
   viewportCard.append(viewportLayers);
 
   const privacyNote = document.createElement('p');
@@ -144,6 +159,8 @@ export function createDemoRouteDom(): DemoRouteDom {
     stateText,
     stateSpinner,
     stateButton,
+    spinnerOverlay,
+    spinnerText,
     floatingButtons,
     soundButton,
     soundIcon,

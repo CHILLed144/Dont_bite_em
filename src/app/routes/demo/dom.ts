@@ -30,7 +30,7 @@ export function createDemoRouteDom(): DemoRouteDom {
 
   const title = document.createElement('pre');
   title.className = 'demoTitle';
-  title.textContent = "DON'T BITE EM!!";
+  title.textContent = "DON'T BITE 'EM!!";
 
   const viewportCard = document.createElement('section');
   viewportCard.className = 'viewportCard';

@@ -1,4 +1,4 @@
-# Don't Bite Em - In-Browser AI Face Detector
+# Don't Bite 'Em - In-Browser AI Face Detector
 
 Course project for **Advanced Programming** (University of Pisa), developed for assignment:
 **B10 - AI-Assisted Face Detector Web Application (In-Browser)**.

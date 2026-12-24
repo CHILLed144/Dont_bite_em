@@ -79,7 +79,7 @@ export function createDemoUiState(deps: DemoUiStateDeps) {
     }
 
     dom.streamBadge.dataset.level = level;
-    dom.streamBadge.textContent =
+    dom.streamBadge.textContent =   //this is incredibly useless
       level === 'danger'
         ? 'DANGER'
         : level === 'warning'

@@ -76,6 +76,7 @@ export function createDetectionEngine(
       return;
     }
 
+    //this is definitely bad design
     const maybeWithClear = videoPreviewBinder as unknown as { clear?: () => void; detach?: () => void };
     if (typeof maybeWithClear.clear === 'function') {
       maybeWithClear.clear();

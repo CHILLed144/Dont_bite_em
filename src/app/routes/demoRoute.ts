@@ -90,7 +90,7 @@ export function mountDemoRoute(root: HTMLElement): () => void {
   };
 
   let overlayRenderer: OverlayRenderer | null = null;
-  let cachedTransform: ReturnType<typeof createViewportTransform> | null = null;
+  let cachedTransform: ReturnType<typeof createViewportTransform> | null = null; //infer is a type variable that catches a value after a correct pattern matching
   let cachedTransformKey = '';
   const overlayMirrorX = true;
 
